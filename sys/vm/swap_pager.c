@@ -474,11 +474,37 @@ const struct pagerops swappagerops = {
  */
 static int nswap_lowat = 128;	/* in pages, swap_pager_almost_full warn */
 static int nswap_hiwat = 512;	/* in pages, swap_pager_almost_full warn */
+/*
+ * NextBSD: until vm.nswap_lowat/hiwat are set (sysctl, loader tunable or
+ * swap_pager_set_watermarks()), they follow the configured swap: about 10%
+ * and 25% of it free, never below the stock 128/512 pages, so a swap
+ * manager hears early enough to add swap.
+ */
+static bool nswap_wat_auto = true;
+
+/*
+ * NextBSD: the almost-full hysteresis thresholds are tunable, and every
+ * swap_pager_almost_full transition fires the swap_lowspace eventhandler
+ * (<sys/eventhandler.h>), so swapd can grow and shrink swap without
+ * polling.  NextBSD's Mach layer turns the event into Darwin's
+ * default_pager_space_alert for the port registered with macx_triggers().
+ */
+static int sysctl_swap_watermark(SYSCTL_HANDLER_ARGS);
+SYSCTL_PROC(_vm, OID_AUTO, nswap_lowat,
+    CTLTYPE_INT | CTLFLAG_RWTUN | CTLFLAG_MPSAFE, &nswap_lowat, 0,
+    sysctl_swap_watermark, "I",
+    "Free swap pages below which swap is almost full (swap_lowspace)");
+SYSCTL_PROC(_vm, OID_AUTO, nswap_hiwat,
+    CTLTYPE_INT | CTLFLAG_RWTUN | CTLFLAG_MPSAFE, &nswap_hiwat, 1,
+    sysctl_swap_watermark, "I",
+    "Free swap pages above which swap is no longer almost full");
 
 SYSCTL_INT(_vm, OID_AUTO, dmmax, CTLFLAG_RD, &nsw_cluster_max, 0,
     "Maximum size of a swap block in pages");
 
 static void	swp_sizecheck(void);
+static void	swp_set_almost_full(bool full);
+static void	swp_watermarks_auto(void);
 static void	swp_pager_async_iodone(struct buf *bp);
 static bool	swp_pager_swblk_empty(struct swblk *sb, int start, int limit);
 static void	swp_pager_free_empty_swblk(vm_object_t, struct swblk *sb);
@@ -653,13 +679,82 @@ swp_sizecheck(void)
 	if (swap_pager_avail < nswap_lowat) {
 		if (!swap_pager_almost_full) {
 			printf("swap_pager: out of swap space\n");
-			swap_pager_almost_full = true;
+			swp_set_almost_full(true);
 		}
 	} else {
 		swap_pager_full = false;
 		if (swap_pager_avail > nswap_hiwat)
-			swap_pager_almost_full = false;
+			swp_set_almost_full(false);
 	}
+}
+
+/*
+ * Set swap_pager_almost_full and, when it changes, fire swap_lowspace.
+ * Called with sw_dev_mtx held, so the handlers must not sleep.
+ */
+static void
+swp_set_almost_full(bool full)
+{
+
+	mtx_assert(&sw_dev_mtx, MA_OWNED);
+	if (swap_pager_almost_full == full)
+		return;
+	swap_pager_almost_full = full;
+	EVENTHANDLER_INVOKE(swap_lowspace, full ? 1 : 0, swap_pager_avail);
+}
+
+/* Scale the thresholds with swap_total while they were never set. */
+static void
+swp_watermarks_auto(void)
+{
+
+	mtx_assert(&sw_dev_mtx, MA_OWNED);
+	if (!nswap_wat_auto)
+		return;
+	nswap_lowat = (int)ulmin(INT_MAX, ulmax(128, swap_total / 10));
+	nswap_hiwat = (int)ulmin(INT_MAX, ulmax(512, swap_total / 4));
+}
+
+/*
+ * Set the almost-full thresholds, in pages; a negative value keeps the
+ * current one.  lowat must not exceed hiwat.  The new thresholds apply at
+ * once: swap_lowspace fires now if they move the state across them.  Once
+ * set, they no longer scale with the configured swap.
+ */
+int
+swap_pager_set_watermarks(int lowat, int hiwat)
+{
+
+	mtx_lock(&sw_dev_mtx);
+	if (lowat < 0)
+		lowat = nswap_lowat;
+	if (hiwat < 0)
+		hiwat = nswap_hiwat;
+	if (lowat > hiwat) {
+		mtx_unlock(&sw_dev_mtx);
+		return (EINVAL);
+	}
+	nswap_lowat = lowat;
+	nswap_hiwat = hiwat;
+	nswap_wat_auto = false;
+	swp_sizecheck();
+	mtx_unlock(&sw_dev_mtx);
+	return (0);
+}
+
+static int
+sysctl_swap_watermark(SYSCTL_HANDLER_ARGS)
+{
+	int error, val;
+
+	val = *(int *)arg1;
+	error = sysctl_handle_int(oidp, &val, 0, req);
+	if (error != 0 || req->newptr == NULL)
+		return (error);
+	if (val < 0)
+		return (EINVAL);
+	return (arg2 == 0 ? swap_pager_set_watermarks(val, -1) :
+	    swap_pager_set_watermarks(-1, val));
 }
 
 /*
@@ -966,7 +1061,8 @@ swp_pager_getswapspace(int *io_npages)
 		if (!swap_pager_full) {
 			printf("swp_pager_getswapspace(%d): failed\n",
 			    *io_npages);
-			swap_pager_full = swap_pager_almost_full = true;
+			swap_pager_full = true;
+			swp_set_almost_full(true);
 		}
 		swdevhd = NULL;
 	}
@@ -2769,6 +2865,7 @@ swaponsomething(struct vnode *vp, void *id, u_long nblks,
 	swap_pager_avail += nblks - howmany(BBSIZE, PAGE_SIZE);
 	swap_total += nblks;
 	swapon_check_swzone();
+	swp_watermarks_auto();
 	swp_sizecheck();
 	mtx_unlock(&sw_dev_mtx);
 	EVENTHANDLER_INVOKE(swapon, sp);
@@ -2882,6 +2979,7 @@ swapoff_one(struct swdevt *sp, struct ucred *cred, u_int flags)
 	sp->sw_flags |= SW_CLOSING;
 	swap_pager_avail -= blist_fill(sp->sw_blist, 0, nblks);
 	swap_total -= nblks;
+	swp_watermarks_auto();
 	mtx_unlock(&sw_dev_mtx);
 
 	/*
@@ -2894,8 +2992,10 @@ swapoff_one(struct swdevt *sp, struct ucred *cred, u_int flags)
 	sp->sw_id = NULL;
 	TAILQ_REMOVE(&swtailq, sp, sw_list);
 	nswapdev--;
-	if (nswapdev == 0)
-		swap_pager_full = swap_pager_almost_full = true;
+	if (nswapdev == 0) {
+		swap_pager_full = true;
+		swp_set_almost_full(true);
+	}
 	if (swdevhd == sp)
 		swdevhd = NULL;
 	mtx_unlock(&sw_dev_mtx);

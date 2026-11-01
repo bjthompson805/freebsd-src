@@ -308,6 +308,14 @@ typedef void (*swapoff_fn)(void *, struct swdevt *);
 EVENTHANDLER_DECLARE(swapon, swapon_fn);
 EVENTHANDLER_DECLARE(swapoff, swapoff_fn);
 
+/*
+ * Swap almost-full transition (NextBSD): free swap fell below vm.nswap_lowat
+ * (almost_full 1) or rose back above vm.nswap_hiwat (almost_full 0).  avail
+ * is the free swap in pages.  Invoked with the swap device mutex held.
+ */
+typedef void (*swap_lowspace_fn)(void *, int almost_full, int avail);
+EVENTHANDLER_DECLARE(swap_lowspace, swap_lowspace_fn);
+
 /* newbus device events */
 enum evhdev_detach {
 	EVHDEV_DETACH_BEGIN,    /* Before detach() is called */
