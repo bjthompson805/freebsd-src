@@ -27,7 +27,13 @@
  * of our own (mtp_tp_rdesc), so hmt(4) drives it and libinput handles
  * pointer motion, taps, clicks, scrolling and gestures.
  *
- * Everything is polled from a callout; no DockChannel/mailbox interrupts.
+ * Input is interrupt driven: the DockChannel block (the FIFO's parent node,
+ * an interrupt controller of its own on one AIC line) raises our "rx" line
+ * once the FIFO holds a packet header, and mtp_intr reads and delivers
+ * every packet then, so each report reaches hidbus as it arrives. A 100 ms
+ * callout services RTKit and catches anything missed; without the line it
+ * polls every 10 ms instead, as it used to (frames then arrive in bunches,
+ * which libinput reads as touch jumps). RTKit itself stays polled.
  */
 
 #include <sys/param.h>
@@ -72,6 +78,16 @@
 #define	DC_TX_FREE		0x14
 #define	DC_RX_8			0x1c
 #define	DC_RX_COUNT		0x2c
+
+/* The FIFO's "config" registers: raise rx once RX_COUNT >= RX_THRESH */
+#define	DCC_RX_THRESH		0x04
+
+/* The DockChannel block's "irq" registers, one bit per line (hwirq) */
+#define	DCI_MASK		0x00	/* 1 = enabled */
+#define	DCI_FLAG		0x04	/* pending, write 1 to clear */
+
+#define	MTP_POLL_IRQ		(hz / 10)	/* fallback with the IRQ */
+#define	MTP_POLL		(hz / 100)	/* without it */
 
 #define	PKT_HDR_LEN		8
 #define	PKT_TYPE_TX		0x11
@@ -159,6 +175,15 @@ struct apple_mtp_softc {
 	vm_offset_t		asc;
 	vm_offset_t		mbox;
 	vm_offset_t		dc;		/* DockChannel "data" FIFO */
+	vm_offset_t		dc_cfg;		/* its "config" */
+	vm_offset_t		dc_irq;		/* the block's "irq", if used */
+	uint32_t		rx_bit;		/* our rx line in it */
+	struct resource		*irq_res;
+	void			*irq_tag;
+	bool			irq_live;	/* mtp_intr delivers input */
+	bool			delivering;	/* a mtp_deliver is running */
+	u_int			irq_empty;	/* interrupts in a row, no packet */
+	u_long			packets;	/* packets read */
 	bus_addr_t		sram_pa;	/* the IOP's own SRAM */
 	bus_size_t		sram_size;
 	bool			live;		/* adopted from U-Boot, running */
@@ -582,6 +607,7 @@ mtp_packet(struct apple_mtp_softc *sc, uint8_t iface, uint8_t *p, size_t len)
 			memcpy(sc->ctl_resp, p + 1, sc->ctl_resp_len);
 		}
 		sc->ctl_pending = false;
+		wakeup(&sc->ctl_pending);	/* mtp_cmd */
 		return;
 	}
 	if (flags != MSG_FLAGS_REPORT || mlen == 0)
@@ -630,6 +656,7 @@ mtp_receive(struct apple_mtp_softc *sc)
 		return (false);
 	if (mtp_dc_read(sc, pkt, PKT_HDR_LEN) != 0)
 		return (false);
+	sc->packets++;
 	plen = le16dec(pkt + 2);
 	if (pkt[0] != PKT_HDR_LEN || plen > PKT_MAX) {
 		device_printf(sc->dev, "bad packet header %8D\n", pkt, " ");
@@ -691,6 +718,14 @@ mtp_deliver(struct apple_mtp_softc *sc)
 	struct mtp_iface *ifc;
 
 	mtx_assert(&sc->mtx, MA_OWNED);
+	/*
+	 * One deliverer at a time (interrupt, callout, mtp_cmd): another
+	 * would hand sc->rep to hidbus a second time while the lock is
+	 * dropped. The running one keeps reading until the FIFO is empty.
+	 */
+	if (sc->delivering)
+		return;
+	sc->delivering = true;
 	while ((ifc = sc->rep.ifc) != NULL) {
 		mtx_unlock(&sc->mtx);
 		ifc->intr(ifc->intr_ctx, sc->rep.data, sc->rep.len);
@@ -699,6 +734,34 @@ mtp_deliver(struct apple_mtp_softc *sc)
 		sc->rep.ifc = NULL;
 		mtp_work(sc);
 	}
+	sc->delivering = false;
+}
+
+/*
+ * The FIFO holds a packet header. Clear the flag before reading, so a
+ * packet that lands after the FIFO is drained raises the line again.
+ */
+static void
+mtp_intr(void *arg)
+{
+	struct apple_mtp_softc *sc = arg;
+
+	u_long seen;
+
+	mtx_lock(&sc->mtx);
+	*(volatile uint32_t *)(sc->dc_irq + DCI_FLAG) = sc->rx_bit;
+	seen = sc->packets;
+	mtp_work(sc);
+	mtp_deliver(sc);
+	/* A line that stays up with nothing to read: back to polling. */
+	if (sc->packets != seen)
+		sc->irq_empty = 0;
+	else if (++sc->irq_empty == 1000) {
+		*(volatile uint32_t *)(sc->dc_irq + DCI_MASK) &= ~sc->rx_bit;
+		sc->irq_live = false;
+		device_printf(sc->dev, "DockChannel IRQ stuck, polling input\n");
+	}
+	mtx_unlock(&sc->mtx);
 }
 
 static void
@@ -710,7 +773,8 @@ mtp_poll(void *arg)
 	mtp_work(sc);
 	mtp_deliver(sc);
 	if (!apple_rtkit_crashed(sc->rtk))
-		callout_schedule(&sc->poll, hz / 100);
+		callout_schedule(&sc->poll,
+		    sc->irq_live ? MTP_POLL_IRQ : MTP_POLL);
 	mtx_unlock(&sc->mtx);
 }
 
@@ -727,6 +791,100 @@ mtp_map_reg(device_t dev, phandle_t node, const char *name, vm_offset_t *va)
 		return (ENXIO);
 	}
 	*va = (vm_offset_t)pmap_mapdev_attr(pa, size, VM_MEMATTR_DEVICE_NP);
+	return (0);
+}
+
+/* Cell 0 of entry "name" of a node's interrupts (interrupt-names). */
+static int
+mtp_intr_cells(phandle_t node, const char *name, phandle_t *iparent,
+    pcell_t *out, int *ncellsp)
+{
+	pcell_t *cells;
+	int idx, n, ncells;
+
+	idx = 0;
+	if (name != NULL && ofw_bus_find_string_index(node, "interrupt-names",
+	    name, &idx) != 0)
+		return (ENXIO);
+	*iparent = ofw_bus_find_iparent(node);		/* an xref */
+	if (OF_searchencprop(OF_node_from_xref(*iparent), "#interrupt-cells",
+	    &ncells, sizeof(ncells)) == -1 || ncells < 1 || ncells > 4)
+		return (ENXIO);
+	n = OF_getencprop_alloc_multi(node, "interrupts", sizeof(*cells),
+	    (void **)&cells);
+	if (n < (idx + 1) * ncells) {
+		if (n > 0)
+			OF_prop_free(cells);
+		return (ENXIO);
+	}
+	memcpy(out, &cells[idx * ncells], ncells * sizeof(*cells));
+	*ncellsp = ncells;
+	OF_prop_free(cells);
+	return (0);
+}
+
+/*
+ * Take the FIFO's "rx" line: a line of the DockChannel block (the FIFO's
+ * parent), which has no driver of its own; its AIC line becomes our IRQ.
+ * Called with input already flowing; on failure we keep polling.
+ */
+static int
+mtp_irq_setup(struct apple_mtp_softc *sc)
+{
+	phandle_t block, iparent;
+	pcell_t cells[4];
+	uint32_t mask;
+	u_int vec;
+	int error, ncells, rid;
+
+	block = OF_parent(sc->hid_node);
+	if (!ofw_bus_node_is_compatible(block, "apple,dockchannel"))
+		return (ENXIO);
+	error = mtp_intr_cells(sc->hid_node, "rx", &iparent, cells, &ncells);
+	if (error != 0 || OF_node_from_xref(iparent) != block || cells[0] > 31)
+		return (ENXIO);
+	sc->rx_bit = 1u << cells[0];
+	if (mtp_map_reg(sc->dev, sc->hid_node, "config", &sc->dc_cfg) != 0 ||
+	    mtp_map_reg(sc->dev, block, "irq", &sc->dc_irq) != 0)
+		return (ENXIO);
+	error = mtp_intr_cells(block, NULL, &iparent, cells, &ncells);
+	if (error != 0)
+		return (error);
+	vec = ofw_bus_map_intr(sc->dev, iparent, ncells, cells);
+
+	/* Masked until the handler is in place; raise it for a header. */
+	mtx_lock(&sc->mtx);
+	mask = *(volatile uint32_t *)(sc->dc_irq + DCI_MASK);
+	*(volatile uint32_t *)(sc->dc_irq + DCI_MASK) = mask & ~sc->rx_bit;
+	*(volatile uint32_t *)(sc->dc_cfg + DCC_RX_THRESH) = PKT_HDR_LEN;
+	*(volatile uint32_t *)(sc->dc_irq + DCI_FLAG) = sc->rx_bit;
+	mtx_unlock(&sc->mtx);
+
+	for (rid = 0; bus_get_resource(sc->dev, SYS_RES_IRQ, rid, NULL,
+	    NULL) == 0; rid++)
+		;
+	error = bus_set_resource(sc->dev, SYS_RES_IRQ, rid, vec, 1);
+	if (error != 0)
+		return (error);
+	sc->irq_res = bus_alloc_resource_any(sc->dev, SYS_RES_IRQ, &rid,
+	    RF_ACTIVE);
+	if (sc->irq_res == NULL)
+		return (ENXIO);
+	error = bus_setup_intr(sc->dev, sc->irq_res, INTR_TYPE_MISC |
+	    INTR_MPSAFE, NULL, mtp_intr, sc, &sc->irq_tag);
+	if (error != 0) {
+		bus_release_resource(sc->dev, SYS_RES_IRQ, rid, sc->irq_res);
+		sc->irq_res = NULL;
+		return (error);
+	}
+
+	mtx_lock(&sc->mtx);
+	sc->irq_live = true;
+	mask = *(volatile uint32_t *)(sc->dc_irq + DCI_MASK);
+	*(volatile uint32_t *)(sc->dc_irq + DCI_MASK) = mask | sc->rx_bit;
+	mtx_unlock(&sc->mtx);
+	device_printf(sc->dev, "input on DockChannel IRQ (line %u, irq %u)\n",
+	    ffs(sc->rx_bit) - 1, vec);
 	return (0);
 }
 
@@ -1132,7 +1290,11 @@ apple_mtp_attach(device_t dev)
 	SYSCTL_ADD_ULONG(device_get_sysctl_ctx(dev),
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO, "reports",
 	    CTLFLAG_RD, &sc->reports, "Input reports delivered");
-	callout_reset(&sc->poll, hz / 100, mtp_poll, sc);
+	callout_reset(&sc->poll, MTP_POLL, mtp_poll, sc);
+	error = mtp_irq_setup(sc);
+	if (error != 0)
+		device_printf(dev, "no DockChannel IRQ (%d), polling input\n",
+		    error);
 	TASK_INIT(&sc->tp_task, 0, mtp_trackpad_task, sc);
 	sc->mountroot_tag = EVENTHANDLER_REGISTER(mountroot, mtp_mountroot, sc,
 	    EVENTHANDLER_PRI_ANY);
