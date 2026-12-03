@@ -11,12 +11,14 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/capsicum.h>
+#include <sys/dirent.h>
 #include <sys/fcntl.h>
 #include <sys/file.h>
 #include <sys/filedesc.h>
 #include <sys/lock.h>
 #include <sys/malloc.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/mutex.h>
 #include <sys/proc.h>
 #include <sys/random.h>
@@ -599,6 +601,247 @@ darwin_fsgetpath(struct thread *td __unused, void *args __unused)
 {
 
 	return (ENOTSUP);
+}
+
+/* ---- statfs64, fstatfs64, getfsstat64 (345-347) ---- */
+
+/* SDK sys/mount.h __DARWIN_STRUCT_STATFS64 (2168 bytes, checked by abiprobe) */
+struct darwin_statfs64 {
+	uint32_t	f_bsize;
+	int32_t		f_iosize;
+	uint64_t	f_blocks;
+	uint64_t	f_bfree;
+	uint64_t	f_bavail;
+	uint64_t	f_files;
+	uint64_t	f_ffree;
+	int32_t		f_fsid[2];
+	uint32_t	f_owner;
+	uint32_t	f_type;
+	uint32_t	f_flags;
+	uint32_t	f_fssubtype;
+	char		f_fstypename[16];	/* MFSTYPENAMELEN */
+	char		f_mntonname[1024];	/* MAXPATHLEN */
+	char		f_mntfromname[1024];
+	uint32_t	f_flags_ext;
+	uint32_t	f_reserved[7];
+};
+CTASSERT(sizeof(struct darwin_statfs64) == 2168);
+CTASSERT(offsetof(struct darwin_statfs64, f_mntfromname) == 1112);
+
+/* Darwin MNT_* bits that differ from FreeBSD's (SDK sys/mount.h) */
+#define	D_MNT_AUTOMOUNTED	0x00400000
+#define	D_MNT_JOURNALED		0x00800000
+
+/*
+ * Mount flags: the bits with the same name and value on both are kept;
+ * AUTOMOUNTED moves; FreeBSD's journaling (SU+J, gjournal) reads as
+ * Darwin's JOURNALED (my choice). Every other bit has a different meaning
+ * on Darwin at the same position (MNT_NFS4ACLS is Darwin's NODEV, SUIDDIR
+ * its DONTBROWSE, ...) and is dropped. FreeBSD has no MNT_NODEV, so it is
+ * never set (my choice, not inferred).
+ */
+static uint32_t
+darwin_mntflags(uint64_t f)
+{
+	uint32_t r;
+
+	r = f & (MNT_RDONLY | MNT_SYNCHRONOUS | MNT_NOEXEC | MNT_NOSUID |
+	    MNT_UNION | MNT_ASYNC | MNT_EXPORTED | MNT_LOCAL | MNT_QUOTA |
+	    MNT_ROOTFS | MNT_MULTILABEL | MNT_NOATIME);
+	if (f & MNT_AUTOMOUNTED)
+		r |= D_MNT_AUTOMOUNTED;
+	if (f & (MNT_SUJ | MNT_GJOURNAL))
+		r |= D_MNT_JOURNALED;
+	return (r);
+}
+
+static void
+darwin_statfs_conv(const struct statfs *sf, struct darwin_statfs64 *ds)
+{
+
+	memset(ds, 0, sizeof(*ds));
+	ds->f_bsize = MIN(sf->f_bsize, UINT32_MAX);
+	ds->f_iosize = MIN(sf->f_iosize, INT32_MAX);
+	ds->f_blocks = sf->f_blocks;
+	ds->f_bfree = sf->f_bfree;
+	/* FreeBSD's can go negative into the root reserve; Darwin's can't. */
+	ds->f_bavail = sf->f_bavail < 0 ? 0 : sf->f_bavail;
+	ds->f_files = sf->f_files;
+	ds->f_ffree = sf->f_ffree < 0 ? 0 : sf->f_ffree;
+	ds->f_fsid[0] = sf->f_fsid.val[0];
+	ds->f_fsid[1] = sf->f_fsid.val[1];
+	ds->f_owner = sf->f_owner;
+	/* FreeBSD's type number and name (ufs, zfs, ...), not Apple's (my choice). */
+	ds->f_type = sf->f_type;
+	ds->f_flags = darwin_mntflags(sf->f_flags);
+	strlcpy(ds->f_fstypename, sf->f_fstypename, sizeof(ds->f_fstypename));
+	strlcpy(ds->f_mntonname, darwin_path_view(sf->f_mntonname),
+	    sizeof(ds->f_mntonname));
+	strlcpy(ds->f_mntfromname, sf->f_mntfromname,
+	    sizeof(ds->f_mntfromname));
+}
+
+static int
+darwin_statfs_out(const struct statfs *sf, void *uaddr)
+{
+	struct darwin_statfs64 *ds;
+	int error;
+
+	ds = malloc(sizeof(*ds), M_TEMP, M_WAITOK);
+	darwin_statfs_conv(sf, ds);
+	error = copyout(ds, uaddr, sizeof(*ds));
+	free(ds, M_TEMP);
+	return (error);
+}
+
+/* statfs64(path, buf) */
+int
+darwin_statfs64(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct statfs *sf;
+	int error;
+
+	sf = malloc(sizeof(*sf), M_STATFS, M_WAITOK);
+	error = kern_statfs(td, (const char *)a[0], UIO_USERSPACE, sf);
+	if (error == 0)
+		error = darwin_statfs_out(sf, (void *)a[1]);
+	free(sf, M_STATFS);
+	return (error);
+}
+
+/* fstatfs64(fd, buf) */
+int
+darwin_fstatfs64(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct statfs *sf;
+	int error;
+
+	sf = malloc(sizeof(*sf), M_STATFS, M_WAITOK);
+	error = kern_fstatfs(td, (int)a[0], sf);
+	if (error == 0)
+		error = darwin_statfs_out(sf, (void *)a[1]);
+	free(sf, M_STATFS);
+	return (error);
+}
+
+/*
+ * getfsstat64(buf, bufsize, flags): the number of mounts with buf NULL,
+ * else as many as fit, returning the count. Darwin's MNT_WAIT (1) and
+ * MNT_NOWAIT (2) are FreeBSD's; MNT_DWAIT (4) is taken as MNT_WAIT (my
+ * choice).
+ */
+int
+darwin_getfsstat64(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct darwin_statfs64 *ds;
+	struct statfs *buf, *sp;
+	size_t count, i, max;
+	int error, mode;
+
+	mode = (int)a[2] == 4 ? MNT_WAIT : (int)a[2];
+	max = a[0] == 0 ? 0 : (size_t)a[1] / sizeof(struct darwin_statfs64);
+	buf = NULL;
+	error = kern_getfsstat(td, &buf, max * sizeof(struct statfs), &count,
+	    UIO_SYSSPACE, mode);
+	if (error == 0 && buf != NULL) {
+		ds = malloc(sizeof(*ds), M_TEMP, M_WAITOK);
+		for (i = 0, sp = buf; i < count && error == 0; i++, sp++) {
+			darwin_statfs_conv(sp, ds);
+			error = copyout(ds, (struct darwin_statfs64 *)a[0] + i,
+			    sizeof(*ds));
+		}
+		free(ds, M_TEMP);
+	}
+	free(buf, M_STATFS);
+	if (error == 0)
+		td->td_retval[0] = count;
+	return (error);
+}
+
+/* ---- getdirentries64 (344) ---- */
+
+/* xnu bsd/sys/dirent.h (PRIVATE) */
+#define	D_GETDIRENTRIES64_EXTENDED_BUFSIZE	1024
+#define	D_GETDIRENTRIES64_EOF			0x1
+/* xnu vfs_syscalls.c: sizeof(struct direntry) is 1048, d_name at 21 */
+#define	D_DIRENT64_LEN(namlen)	(((namlen) + 32) & ~7)
+#define	D_DIRENT64_NAMEOFF	21
+#define	D_GETDIRENTRIES_MAXBUF	(64 * 1024)	/* per call (my choice) */
+
+/*
+ * getdirentries64(fd, buf, bufsize, *position), as xnu's: *position gets
+ * the directory offset before the read, and a buffer of 1024 bytes or more
+ * gives up its last 4 bytes to a flags word (EOF). Records are struct
+ * direntry: d_ino u64, d_seekoff u64 (0, as xnu's conversion for
+ * filesystems without extended readdir), d_reclen u16, d_namlen u16,
+ * d_type u8, d_name, padded to 8. That length equals FreeBSD's
+ * GENERIC_DIRSIZ, so a converted record never outgrows its source. EOF is
+ * reported only by a read that returns nothing (FreeBSD has no eof flag
+ * here); Libc then asks once more, which is all the flag saves.
+ */
+int
+darwin_getdirentries64(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	char *kbuf, *obuf, *p, *o, *end;
+	struct dirent *dp;
+	size_t bufsize, len;
+	ssize_t resid;
+	off_t base;
+	uint32_t flags;
+	uint16_t v16;
+	uint64_t v64;
+	int error;
+
+	bufsize = (size_t)a[2];
+	if (bufsize >= D_GETDIRENTRIES64_EXTENDED_BUFSIZE)
+		bufsize -= sizeof(flags);
+	bufsize = MIN(bufsize, D_GETDIRENTRIES_MAXBUF);
+	kbuf = malloc(bufsize, M_TEMP, M_WAITOK);
+	obuf = malloc(bufsize, M_TEMP, M_WAITOK | M_ZERO);
+	error = kern_getdirentries(td, (int)a[0], kbuf, bufsize, &base, &resid,
+	    UIO_SYSSPACE);
+	if (error != 0)
+		goto out;
+	end = kbuf + (bufsize - resid);
+	for (p = kbuf, o = obuf; p < end; p += dp->d_reclen) {
+		dp = (struct dirent *)p;
+		len = D_DIRENT64_LEN(dp->d_namlen);
+		if (p + offsetof(struct dirent, d_name) > end ||
+		    dp->d_reclen == 0 || p + dp->d_reclen > end ||
+		    o + len > obuf + bufsize) {
+			error = EIO;		/* as xnu's "Bad dirent" */
+			goto out;
+		}
+		v64 = dp->d_fileno;
+		memcpy(o, &v64, 8);			/* d_ino */
+		/* d_seekoff at 8 stays 0 */
+		v16 = len;
+		memcpy(o + 16, &v16, 2);		/* d_reclen */
+		v16 = dp->d_namlen;
+		memcpy(o + 18, &v16, 2);		/* d_namlen */
+		o[20] = dp->d_type;			/* DT_* are the same */
+		memcpy(o + D_DIRENT64_NAMEOFF, dp->d_name, dp->d_namlen);
+		o += len;
+	}
+	len = o - obuf;
+	error = copyout(obuf, (void *)a[1], len);
+	if (error == 0)
+		error = copyout(&base, (void *)a[3], sizeof(base));
+	if (error == 0 && (size_t)a[2] >= D_GETDIRENTRIES64_EXTENDED_BUFSIZE) {
+		flags = len == 0 ? D_GETDIRENTRIES64_EOF : 0;
+		error = copyout(&flags, (char *)a[1] + (size_t)a[2] -
+		    sizeof(flags), sizeof(flags));
+	}
+	if (error == 0)
+		td->td_retval[0] = len;
+out:
+	free(obuf, M_TEMP);
+	free(kbuf, M_TEMP);
+	return (error);
 }
 
 /* ---- Mach VM traps (-10, -12, -14), on the caller's own task ---- */

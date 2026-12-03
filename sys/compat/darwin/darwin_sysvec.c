@@ -437,6 +437,8 @@ static const struct {
 	{ 3,	SYS_read,	"read" },
 	{ 4,	SYS_write,	"write" },
 	{ 6,	SYS_close,	"close" },
+	{ 12,	SYS_chdir,	"chdir" },
+	{ 13,	SYS_fchdir,	"fchdir" },
 	{ 20,	SYS_getpid,	"getpid" },
 	{ 24,	SYS_getuid,	"getuid" },
 	{ 25,	SYS_geteuid,	"geteuid" },
@@ -551,6 +553,12 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(427, darwin_fsgetpath, 4, "fsgetpath");
 	darwin_sysent_set(220, darwin_getattrlist, 5, "getattrlist");
 	darwin_sysent_set(489, darwin_mremap_encrypted, 5, "mremap_encrypted");
+	darwin_sysent_set(344, darwin_getdirentries64, 4, "getdirentries64");
+	darwin_sysent_set(345, darwin_statfs64, 2, "statfs64");
+	darwin_sysent_set(346, darwin_fstatfs64, 2, "fstatfs64");
+	darwin_sysent_set(347, darwin_getfsstat64, 3, "getfsstat64");
+	/* darwin_ioctl.c */
+	darwin_sysent_set(54, darwin_ioctl, 3, "ioctl");
 	/* darwin_proc.c */
 	darwin_sysent_set(48, darwin_sigprocmask, 3, "sigprocmask");
 	darwin_sysent_set(520, darwin_terminate_with_payload, 7,

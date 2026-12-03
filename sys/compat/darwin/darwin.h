@@ -58,6 +58,13 @@ int	darwin_csrctl(struct thread *, void *);
 int	darwin_fsgetpath(struct thread *, void *);
 int	darwin_getattrlist(struct thread *, void *);
 int	darwin_mremap_encrypted(struct thread *, void *);
+int	darwin_statfs64(struct thread *, void *);
+int	darwin_fstatfs64(struct thread *, void *);
+int	darwin_getfsstat64(struct thread *, void *);
+int	darwin_getdirentries64(struct thread *, void *);
+
+/* darwin_ioctl.c */
+int	darwin_ioctl(struct thread *, void *);
 
 /* darwin_pthread.c */
 void	darwin_pthread_init(void);
