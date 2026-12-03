@@ -96,7 +96,8 @@ darwin_nosys(struct thread *td, void *args __unused)
 	static int count;
 	u_int code = td->td_sa.code;
 
-	if (ppsratecheck(&last, &count, 20)) {
+	/* With compat.darwin.debug every call is logged, else 20 a second. */
+	if (darwin_debug || ppsratecheck(&last, &count, 20)) {
 		if (code >= DARWIN_MACH_BASE && code < DARWIN_SYS_SIZE)
 			printf("darwin: pid %d (%s): unimplemented Mach trap "
 			    "-%u\n", td->td_proc->p_pid, td->td_proc->p_comm,
@@ -345,6 +346,15 @@ darwin_platform_syscall(struct thread *td, void *argp)
 	}
 }
 
+/* thread_selfid(): a system-wide unique thread ID. */
+static int
+darwin_thread_selfid(struct thread *td, void *args __unused)
+{
+
+	td->td_retval[0] = td->td_tid;
+	return (0);
+}
+
 /* Mach fast traps -3 and -4: the timebase is CNTVCT_EL0 with offset 0 (see the commpage). */
 static int
 darwin_mach_absolute_time(struct thread *td, void *args __unused)
@@ -434,6 +444,22 @@ static const struct {
 	{ 39,	SYS_getppid,	"getppid" },
 	{ 43,	SYS_getegid,	"getegid" },
 	{ 47,	SYS_getgid,	"getgid" },
+	{ 33,	SYS_access,	"access" },
+	{ 37,	SYS_kill,	"kill" },
+	{ 41,	SYS_dup,	"dup" },
+	{ 53,	SYS_sigaltstack, "sigaltstack" },
+	{ 58,	SYS_readlink,	"readlink" },
+	{ 73,	SYS_munmap,	"munmap" },
+	{ 74,	SYS_mprotect,	"mprotect" },
+	{ 90,	SYS_dup2,	"dup2" },
+	{ 153,	SYS_pread,	"pread" },
+	{ 199,	SYS_lseek,	"lseek" },
+	{ 274,	SYS___sysctlbyname, "sysctlbyname" },
+	{ 327,	SYS_issetugid,	"issetugid" },
+	{ 396,	SYS_read,	"read_nocancel" },
+	{ 397,	SYS_write,	"write_nocancel" },
+	{ 399,	SYS_close,	"close_nocancel" },
+	{ 414,	SYS_pread,	"pread_nocancel" },
 };
 
 /* Mach traps: xnu's number, and the name COMPAT_MACH registers it under. */
@@ -502,6 +528,45 @@ darwin_sysvec_init(void)
 	    "mach_continuous_time");
 	darwin_sysent_set(DARWIN_MACH_BASE + 89, darwin_mach_timebase_info, 1,
 	    "mach_timebase_info_trap");
+	darwin_sysent_set(372, darwin_thread_selfid, 0, "thread_selfid");
+
+	/* darwin_file.c: different flags, structures or semantics */
+	darwin_sysent_set(5, darwin_open, 3, "open");
+	darwin_sysent_set(398, darwin_open, 3, "open_nocancel");
+	darwin_sysent_set(463, darwin_openat, 4, "openat");
+	darwin_sysent_set(464, darwin_openat, 4, "openat_nocancel");
+	darwin_sysent_set(338, darwin_stat64, 2, "stat64");
+	darwin_sysent_set(339, darwin_fstat64, 2, "fstat64");
+	darwin_sysent_set(340, darwin_lstat64, 2, "lstat64");
+	darwin_sysent_set(470, darwin_fstatat64, 4, "fstatat64");
+	darwin_sysent_set(197, darwin_mmap, 6, "mmap");
+	darwin_sysent_set(75, darwin_madvise, 3, "madvise");
+	darwin_sysent_set(92, darwin_fcntl, 3, "fcntl");
+	darwin_sysent_set(406, darwin_fcntl, 3, "fcntl_nocancel");
+	darwin_sysent_set(116, darwin_gettimeofday, 3, "gettimeofday");
+	darwin_sysent_set(194, darwin_getrlimit, 2, "getrlimit");
+	darwin_sysent_set(195, darwin_setrlimit, 2, "setrlimit");
+	darwin_sysent_set(500, darwin_getentropy, 2, "getentropy");
+	darwin_sysent_set(169, darwin_csops, 4, "csops");
+	darwin_sysent_set(483, darwin_csrctl, 3, "csrctl");
+	darwin_sysent_set(427, darwin_fsgetpath, 4, "fsgetpath");
+	darwin_sysent_set(220, darwin_getattrlist, 5, "getattrlist");
+	darwin_sysent_set(489, darwin_mremap_encrypted, 5, "mremap_encrypted");
+	/* darwin_proc.c */
+	darwin_sysent_set(48, darwin_sigprocmask, 3, "sigprocmask");
+	darwin_sysent_set(520, darwin_terminate_with_payload, 7,
+	    "terminate_with_payload");
+	darwin_sysent_set(521, darwin_abort_with_payload, 6,
+	    "abort_with_payload");
+	darwin_sysent_set(336, darwin_proc_info, 6, "proc_info");
+	darwin_sysent_set(DARWIN_MACH_BASE + 10, darwin_mach_vm_allocate, 4,
+	    "_kernelrpc_mach_vm_allocate_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 12, darwin_mach_vm_deallocate, 3,
+	    "_kernelrpc_mach_vm_deallocate_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 14, darwin_mach_vm_protect, 5,
+	    "_kernelrpc_mach_vm_protect_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 15, darwin_mach_vm_map, 6,
+	    "_kernelrpc_mach_vm_map_trap");
 	for (i = 0; i < nitems(darwin_same_abi); i++) {
 		darwin_sysent[darwin_same_abi[i].darwin] =
 		    sysent[darwin_same_abi[i].freebsd];

@@ -38,6 +38,37 @@ extern char darwin_emul_path[];
 int	darwin_sysvec_init(void);
 void	darwin_sysvec_fini(void);
 
+/* darwin_file.c */
+int	darwin_open(struct thread *, void *);
+int	darwin_openat(struct thread *, void *);
+int	darwin_stat64(struct thread *, void *);
+int	darwin_lstat64(struct thread *, void *);
+int	darwin_fstat64(struct thread *, void *);
+int	darwin_fstatat64(struct thread *, void *);
+int	darwin_mmap(struct thread *, void *);
+int	darwin_madvise(struct thread *, void *);
+int	darwin_fcntl(struct thread *, void *);
+int	darwin_gettimeofday(struct thread *, void *);
+int	darwin_getrlimit(struct thread *, void *);
+int	darwin_setrlimit(struct thread *, void *);
+int	darwin_getentropy(struct thread *, void *);
+int	darwin_csops(struct thread *, void *);
+int	darwin_csrctl(struct thread *, void *);
+int	darwin_fsgetpath(struct thread *, void *);
+int	darwin_getattrlist(struct thread *, void *);
+int	darwin_mremap_encrypted(struct thread *, void *);
+
+/* darwin_proc.c */
+const char *darwin_path_view(const char *path);
+int	darwin_sigprocmask(struct thread *, void *);
+int	darwin_abort_with_payload(struct thread *, void *);
+int	darwin_terminate_with_payload(struct thread *, void *);
+int	darwin_proc_info(struct thread *, void *);
+int	darwin_mach_vm_allocate(struct thread *, void *);
+int	darwin_mach_vm_deallocate(struct thread *, void *);
+int	darwin_mach_vm_map(struct thread *, void *);
+int	darwin_mach_vm_protect(struct thread *, void *);
+
 int	darwin_commpage_init(void);
 void	darwin_commpage_fini(void);
 int	darwin_commpage_map(struct vm_map *map);
