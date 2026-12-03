@@ -62,6 +62,31 @@ int	darwin_statfs64(struct thread *, void *);
 int	darwin_fstatfs64(struct thread *, void *);
 int	darwin_getfsstat64(struct thread *, void *);
 int	darwin_getdirentries64(struct thread *, void *);
+int	darwin_faccessat(struct thread *, void *);
+int	darwin_fchmodat(struct thread *, void *);
+int	darwin_fchownat(struct thread *, void *);
+int	darwin_linkat(struct thread *, void *);
+int	darwin_unlinkat(struct thread *, void *);
+int	darwin_readlinkat(struct thread *, void *);
+int	darwin_symlinkat(struct thread *, void *);
+int	darwin_mkdirat(struct thread *, void *);
+int	darwin_renameat(struct thread *, void *);
+int	darwin_utimes(struct thread *, void *);
+int	darwin_futimes(struct thread *, void *);
+int	darwin_select(struct thread *, void *);
+
+/*
+ * Darwin's LP64 struct timeval: tv_sec long, tv_usec int (__darwin_suseconds_t),
+ * then 4 bytes of padding, which a caller can leave uninitialized.
+ */
+struct darwin_timeval {
+	int64_t		tv_sec;
+	int32_t		tv_usec;
+	int32_t		tv_pad;
+};
+struct timeval;
+int	darwin_timeval_in(const void *uaddr, struct timeval *tv);
+void	darwin_timeval_out(const struct timeval *tv, struct darwin_timeval *dtv);
 
 /* darwin_ioctl.c */
 int	darwin_ioctl(struct thread *, void *);
@@ -175,6 +200,14 @@ int	darwin_sigprocmask(struct thread *, void *);
 int	darwin_abort_with_payload(struct thread *, void *);
 int	darwin_terminate_with_payload(struct thread *, void *);
 int	darwin_proc_info(struct thread *, void *);
+int	darwin_fork(struct thread *, void *);
+int	darwin_vfork(struct thread *, void *);
+int	darwin_wait4(struct thread *, void *);
+int	darwin_getrusage(struct thread *, void *);
+int	darwin_sigpending(struct thread *, void *);
+int	darwin_sigsuspend(struct thread *, void *);
+int	darwin_setitimer(struct thread *, void *);
+int	darwin_getitimer(struct thread *, void *);
 /* darwin_sysctl.c */
 int	darwin_sysctl(struct thread *, void *);
 int	darwin_sysctlbyname(struct thread *, void *);

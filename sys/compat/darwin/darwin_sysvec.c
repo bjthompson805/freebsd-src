@@ -437,8 +437,53 @@ static const struct {
 	{ 3,	SYS_read,	"read" },
 	{ 4,	SYS_write,	"write" },
 	{ 6,	SYS_close,	"close" },
+	{ 9,	SYS_link,	"link" },
+	{ 10,	SYS_unlink,	"unlink" },
 	{ 12,	SYS_chdir,	"chdir" },
 	{ 13,	SYS_fchdir,	"fchdir" },
+	{ 15,	SYS_chmod,	"chmod" },
+	{ 16,	SYS_chown,	"chown" },
+	{ 23,	SYS_setuid,	"setuid" },
+	{ 36,	SYS_sync,	"sync" },
+	{ 49,	SYS_getlogin,	"getlogin" },
+	{ 50,	SYS_setlogin,	"setlogin" },
+	{ 57,	SYS_symlink,	"symlink" },
+	{ 59,	SYS_execve,	"execve" },
+	{ 60,	SYS_umask,	"umask" },
+	{ 61,	SYS_chroot,	"chroot" },
+	{ 79,	SYS_getgroups,	"getgroups" },
+	{ 80,	SYS_setgroups,	"setgroups" },
+	{ 81,	SYS_getpgrp,	"getpgrp" },
+	{ 82,	SYS_setpgid,	"setpgid" },
+	{ 89,	SYS_getdtablesize, "getdtablesize" },
+	{ 95,	SYS_fsync,	"fsync" },
+	{ 96,	SYS_setpriority, "setpriority" },
+	{ 100,	SYS_getpriority, "getpriority" },
+	{ 120,	SYS_readv,	"readv" },
+	{ 121,	SYS_writev,	"writev" },
+	{ 123,	SYS_fchown,	"fchown" },
+	{ 124,	SYS_fchmod,	"fchmod" },
+	{ 128,	SYS_rename,	"rename" },
+	{ 131,	SYS_flock,	"flock" },
+	{ 132,	SYS_mkfifo,	"mkfifo" },
+	{ 136,	SYS_mkdir,	"mkdir" },
+	{ 137,	SYS_rmdir,	"rmdir" },
+	{ 147,	SYS_setsid,	"setsid" },
+	{ 151,	SYS_getpgid,	"getpgid" },
+	{ 154,	SYS_pwrite,	"pwrite" },
+	{ 181,	SYS_setgid,	"setgid" },
+	{ 182,	SYS_setegid,	"setegid" },
+	{ 183,	SYS_seteuid,	"seteuid" },
+	{ 200,	SYS_truncate,	"truncate" },
+	{ 201,	SYS_ftruncate,	"ftruncate" },
+	/* struct pollfd and the POLL* bits Darwin shares are FreeBSD's */
+	{ 230,	SYS_poll,	"poll" },
+	{ 310,	SYS_getsid,	"getsid" },
+	{ 408,	SYS_fsync,	"fsync_nocancel" },
+	{ 411,	SYS_readv,	"readv_nocancel" },
+	{ 412,	SYS_writev,	"writev_nocancel" },
+	{ 415,	SYS_pwrite,	"pwrite_nocancel" },
+	{ 417,	SYS_poll,	"poll_nocancel" },
 	{ 20,	SYS_getpid,	"getpid" },
 	{ 24,	SYS_getuid,	"getuid" },
 	{ 25,	SYS_geteuid,	"geteuid" },
@@ -557,6 +602,19 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(345, darwin_statfs64, 2, "statfs64");
 	darwin_sysent_set(346, darwin_fstatfs64, 2, "fstatfs64");
 	darwin_sysent_set(347, darwin_getfsstat64, 3, "getfsstat64");
+	darwin_sysent_set(465, darwin_renameat, 4, "renameat");
+	darwin_sysent_set(466, darwin_faccessat, 4, "faccessat");
+	darwin_sysent_set(467, darwin_fchmodat, 4, "fchmodat");
+	darwin_sysent_set(468, darwin_fchownat, 5, "fchownat");
+	darwin_sysent_set(471, darwin_linkat, 5, "linkat");
+	darwin_sysent_set(472, darwin_unlinkat, 3, "unlinkat");
+	darwin_sysent_set(473, darwin_readlinkat, 4, "readlinkat");
+	darwin_sysent_set(474, darwin_symlinkat, 3, "symlinkat");
+	darwin_sysent_set(475, darwin_mkdirat, 3, "mkdirat");
+	darwin_sysent_set(138, darwin_utimes, 2, "utimes");
+	darwin_sysent_set(139, darwin_futimes, 2, "futimes");
+	darwin_sysent_set(93, darwin_select, 5, "select");
+	darwin_sysent_set(407, darwin_select, 5, "select_nocancel");
 	/* darwin_ioctl.c */
 	darwin_sysent_set(54, darwin_ioctl, 3, "ioctl");
 	/* darwin_proc.c */
@@ -566,6 +624,16 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(521, darwin_abort_with_payload, 6,
 	    "abort_with_payload");
 	darwin_sysent_set(336, darwin_proc_info, 6, "proc_info");
+	darwin_sysent_set(2, darwin_fork, 0, "fork");
+	darwin_sysent_set(66, darwin_vfork, 0, "vfork");
+	darwin_sysent_set(7, darwin_wait4, 4, "wait4");
+	darwin_sysent_set(400, darwin_wait4, 4, "wait4_nocancel");
+	darwin_sysent_set(117, darwin_getrusage, 2, "getrusage");
+	darwin_sysent_set(52, darwin_sigpending, 1, "sigpending");
+	darwin_sysent_set(111, darwin_sigsuspend, 1, "sigsuspend");
+	darwin_sysent_set(410, darwin_sigsuspend, 1, "sigsuspend_nocancel");
+	darwin_sysent_set(83, darwin_setitimer, 3, "setitimer");
+	darwin_sysent_set(86, darwin_getitimer, 2, "getitimer");
 	/* darwin_sysctl.c */
 	darwin_sysent_set(202, darwin_sysctl, 6, "sysctl");
 	darwin_sysent_set(274, darwin_sysctlbyname, 6, "sysctlbyname");

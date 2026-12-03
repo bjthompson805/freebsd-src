@@ -441,6 +441,30 @@ darwin_fcntl(struct thread *td, void *argp)
 
 /* ---- time and limits ---- */
 
+/* A Darwin timeval from user space; the padding word is ignored. */
+int
+darwin_timeval_in(const void *uaddr, struct timeval *tv)
+{
+	struct darwin_timeval dtv;
+	int error;
+
+	error = copyin(uaddr, &dtv, sizeof(dtv));
+	if (error != 0)
+		return (error);
+	tv->tv_sec = dtv.tv_sec;
+	tv->tv_usec = dtv.tv_usec;
+	return (0);
+}
+
+void
+darwin_timeval_out(const struct timeval *tv, struct darwin_timeval *dtv)
+{
+
+	dtv->tv_sec = tv->tv_sec;
+	dtv->tv_usec = (int32_t)tv->tv_usec;
+	dtv->tv_pad = 0;
+}
+
 /*
  * gettimeofday(tp, tzp, mach_absolute_time *): xnu also stores the
  * mach_absolute_time() of the same moment through the third pointer.
@@ -601,6 +625,172 @@ darwin_fsgetpath(struct thread *td __unused, void *args __unused)
 {
 
 	return (ENOTSUP);
+}
+
+/* ---- *at calls (xnu syscalls.master 465-475): AT_FDCWD and AT_* differ ---- */
+
+/* faccessat(fd, path, amode, flag) */
+int
+darwin_faccessat(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (kern_accessat(td, darwin_atfd((int)a[0]), (const char *)a[1],
+	    UIO_USERSPACE, darwin_atflags((int)a[3]), (int)a[2]));
+}
+
+/* fchmodat(fd, path, mode, flag) */
+int
+darwin_fchmodat(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (kern_fchmodat(td, darwin_atfd((int)a[0]), (const char *)a[1],
+	    UIO_USERSPACE, (mode_t)a[2], darwin_atflags((int)a[3])));
+}
+
+/* fchownat(fd, path, uid, gid, flag) */
+int
+darwin_fchownat(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (kern_fchownat(td, darwin_atfd((int)a[0]), (const char *)a[1],
+	    UIO_USERSPACE, (int)a[2], (int)a[3], darwin_atflags((int)a[4])));
+}
+
+/* linkat(fd1, path1, fd2, path2, flag) */
+int
+darwin_linkat(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (kern_linkat(td, darwin_atfd((int)a[0]), darwin_atfd((int)a[2]),
+	    (const char *)a[1], (const char *)a[3], UIO_USERSPACE,
+	    darwin_atflags((int)a[4])));
+}
+
+/* unlinkat(fd, path, flag): AT_REMOVEDIR makes it rmdir, as FreeBSD's. */
+int
+darwin_unlinkat(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	int fd = darwin_atfd((int)a[0]);
+
+	if (darwin_atflags((int)a[2]) & AT_REMOVEDIR)
+		return (kern_frmdirat(td, fd, (const char *)a[1], FD_NONE,
+		    UIO_USERSPACE, 0));
+	return (kern_funlinkat(td, fd, (const char *)a[1], FD_NONE,
+	    UIO_USERSPACE, 0, 0));
+}
+
+/* readlinkat(fd, path, buf, bufsize) */
+int
+darwin_readlinkat(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (kern_readlinkat(td, darwin_atfd((int)a[0]), (const char *)a[1],
+	    UIO_USERSPACE, (char *)a[2], UIO_USERSPACE, (size_t)a[3]));
+}
+
+/* symlinkat(path1, fd, path2) */
+int
+darwin_symlinkat(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (kern_symlinkat(td, (const char *)a[0], darwin_atfd((int)a[1]),
+	    (const char *)a[2], UIO_USERSPACE));
+}
+
+/* mkdirat(fd, path, mode) */
+int
+darwin_mkdirat(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (kern_mkdirat(td, darwin_atfd((int)a[0]), (const char *)a[1],
+	    UIO_USERSPACE, (int)a[2]));
+}
+
+/* renameat(fromfd, from, tofd, to) */
+int
+darwin_renameat(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (kern_renameat(td, darwin_atfd((int)a[0]), (const char *)a[1],
+	    darwin_atfd((int)a[2]), (const char *)a[3], UIO_USERSPACE, 0));
+}
+
+/* ---- calls taking a Darwin struct timeval ---- */
+
+static int
+darwin_timeval2_in(const void *uaddr, struct timeval tv[2])
+{
+	int error;
+
+	error = darwin_timeval_in(uaddr, &tv[0]);
+	if (error == 0)
+		error = darwin_timeval_in((const struct darwin_timeval *)uaddr +
+		    1, &tv[1]);
+	return (error);
+}
+
+/* utimes(path, times) */
+int
+darwin_utimes(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct timeval tv[2];
+	int error;
+
+	if (a[1] == 0)
+		return (kern_utimesat(td, AT_FDCWD, (const char *)a[0],
+		    UIO_USERSPACE, NULL, UIO_SYSSPACE));
+	if ((error = darwin_timeval2_in((void *)a[1], tv)) != 0)
+		return (error);
+	return (kern_utimesat(td, AT_FDCWD, (const char *)a[0], UIO_USERSPACE,
+	    tv, UIO_SYSSPACE));
+}
+
+/* futimes(fd, times) */
+int
+darwin_futimes(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct timeval tv[2];
+	int error;
+
+	if (a[1] == 0)
+		return (kern_futimes(td, (int)a[0], NULL, UIO_SYSSPACE));
+	if ((error = darwin_timeval2_in((void *)a[1], tv)) != 0)
+		return (error);
+	return (kern_futimes(td, (int)a[0], tv, UIO_SYSSPACE));
+}
+
+/*
+ * select(nd, in, ou, ex, tv), select_nocancel. Darwin's fd_set words are
+ * 32 bits and xnu copies howmany(nd, 32) of them; kern_select does the same
+ * with abi_nfdbits 32 (as for FreeBSD's 32-bit ABI), so a short set
+ * allocated for nd descriptors is never read or written past its end.
+ */
+int
+darwin_select(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct timeval tv, *tvp;
+	int error;
+
+	tvp = NULL;
+	if (a[4] != 0) {
+		if ((error = darwin_timeval_in((void *)a[4], &tv)) != 0)
+			return (error);
+		tvp = &tv;
+	}
+	return (kern_select(td, (int)a[0], (fd_set *)a[1], (fd_set *)a[2],
+	    (fd_set *)a[3], tvp, 32));
 }
 
 /* ---- statfs64, fstatfs64, getfsstat64 (345-347) ---- */

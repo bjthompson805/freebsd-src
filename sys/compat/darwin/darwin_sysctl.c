@@ -107,6 +107,8 @@ static const struct darwin_sysctl_ent darwin_sysctls[] = {
 	K("iossupportversion",	0,  DS_STR,  DV_CONST, 0, "27.2"),
 	K("osreleasetype",	0,  DS_STR,  DV_CONST, 0, "User"),
 	K("posix1version",	17, DS_INT,  DV_CONST, 200112, NULL),
+	/* xnu kern_sysctl.c: the constant NGROUPS_MAX (16) */
+	K("ngroups",		18, DS_INT,  DV_CONST, 16, NULL),
 	/* Set once by launchd in xnu; 0 (unset) until then, as here. */
 	K("osvariant_status",	0,  DS_QUAD, DV_CONST, 0, NULL),
 	K("secure_kernel",	0,  DS_INT,  DV_CONST, 0, NULL),

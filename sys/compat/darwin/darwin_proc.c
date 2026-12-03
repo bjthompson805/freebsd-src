@@ -13,9 +13,14 @@
 #include <sys/malloc.h>
 #include <sys/mutex.h>
 #include <sys/proc.h>
+#include <sys/resource.h>
 #include <sys/rwlock.h>
+#include <sys/sched.h>
 #include <sys/signalvar.h>
 #include <sys/syscallsubr.h>
+#include <sys/time.h>
+#include <sys/unistd.h>
+#include <sys/wait.h>
 #include <sys/vnode.h>
 
 #include <vm/vm.h>
@@ -234,4 +239,207 @@ darwin_proc_info(struct thread *td, void *argp)
 		    p->p_pid, flavor);
 		return (ENOTSUP);
 	}
+}
+
+/* ---- fork, vfork ---- */
+
+/*
+ * libsystem_kernel's __fork and vfork (disassembled from the installed
+ * dylib) tell parent from child by x1: 0 in the parent, nonzero in the
+ * child, which then returns 0 itself. FreeBSD's cpu_fork gives the child
+ * x0 = x1 = 0, so the child is made stopped, gets x1 = 1, and is started
+ * here (as linux_fork does). vfork shares the address space until exec or
+ * exit, as xnu's and FreeBSD's do.
+ */
+static int
+darwin_fork_common(struct thread *td, int flags)
+{
+	struct fork_req fr;
+	struct proc *p2;
+	struct thread *td2;
+	int error;
+
+	bzero(&fr, sizeof(fr));
+	fr.fr_flags = flags | RFSTOPPED;
+	fr.fr_procp = &p2;
+	if ((error = fork1(td, &fr)) != 0)
+		return (error);
+	td2 = FIRST_THREAD_IN_PROC(p2);
+	td2->td_frame->tf_x[0] = 0;
+	td2->td_frame->tf_x[1] = 1;
+	td->td_retval[0] = p2->p_pid;
+	td->td_retval[1] = 0;
+	thread_lock(td2);
+	TD_SET_CAN_RUN(td2);
+	sched_add(td2, SRQ_BORING);
+	return (0);
+}
+
+int
+darwin_fork(struct thread *td, void *args __unused)
+{
+
+	return (darwin_fork_common(td, RFFDG | RFPROC));
+}
+
+int
+darwin_vfork(struct thread *td, void *args __unused)
+{
+
+	return (darwin_fork_common(td, RFFDG | RFPROC | RFMEM | RFPPWAIT));
+}
+
+/* ---- wait4, getrusage ---- */
+
+/* SDK sys/wait.h */
+#define	D_WNOHANG	0x01
+#define	D_WUNTRACED	0x02
+#define	D_WCONTINUED	0x10
+
+/* SDK sys/resource.h: FreeBSD's field order, with Darwin's timeval */
+struct darwin_rusage {
+	struct darwin_timeval ru_utime;
+	struct darwin_timeval ru_stime;
+	int64_t		ru_long[14];	/* ru_maxrss .. ru_nivcsw */
+};
+CTASSERT(sizeof(struct darwin_rusage) == 144);
+
+static int
+darwin_rusage_out(const struct rusage *ru, void *uaddr)
+{
+	struct darwin_rusage dru;
+
+	memset(&dru, 0, sizeof(dru));
+	darwin_timeval_out(&ru->ru_utime, &dru.ru_utime);
+	darwin_timeval_out(&ru->ru_stime, &dru.ru_stime);
+	memcpy(dru.ru_long, &ru->ru_maxrss, sizeof(dru.ru_long));
+	/* xnu's ru_maxrss is bytes (resident_size_max), FreeBSD's KiB. */
+	dru.ru_long[0] = ru->ru_maxrss * 1024;
+	return (copyout(&dru, uaddr, sizeof(dru)));
+}
+
+/*
+ * wait4(pid, status, options, rusage), wait4_nocancel. xnu's wait4 acts on
+ * WNOHANG, WUNTRACED and WCONTINUED and ignores other bits (kern_exit.c);
+ * FreeBSD's would refuse them. A continued child is W_STOPCODE(SIGCONT)
+ * (0x137f) on Darwin, 0x13 on FreeBSD; the other encodings are the same.
+ */
+int
+darwin_wait4(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct rusage ru;
+	int error, opts, status;
+
+	opts = ((int)a[2] & D_WNOHANG ? WNOHANG : 0) |
+	    ((int)a[2] & D_WUNTRACED ? WUNTRACED : 0) |
+	    ((int)a[2] & D_WCONTINUED ? WCONTINUED : 0);
+	status = 0;
+	error = kern_wait(td, (pid_t)a[0], &status, opts,
+	    a[3] != 0 ? &ru : NULL);
+	if (error != 0 || td->td_retval[0] == 0)
+		return (error);
+	if (status == 0x13)
+		status = 0x13 << 8 | 0177;
+	if (a[1] != 0)
+		error = copyout(&status, (void *)a[1], sizeof(status));
+	if (error == 0 && a[3] != 0)
+		error = darwin_rusage_out(&ru, (void *)a[3]);
+	return (error);
+}
+
+/* getrusage(who, rusage) */
+int
+darwin_getrusage(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct rusage ru;
+	int error;
+
+	error = kern_getrusage(td, (int)a[0], &ru);
+	if (error == 0)
+		error = darwin_rusage_out(&ru, (void *)a[1]);
+	return (error);
+}
+
+/* ---- signals with Darwin's 32-bit sigset_t ---- */
+
+/* sigpending(set) */
+int
+darwin_sigpending(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct proc *p = td->td_proc;
+	sigset_t pending;
+	uint32_t dset;
+
+	PROC_LOCK(p);
+	pending = p->p_sigqueue.sq_signals;
+	SIGSETOR(pending, td->td_sigqueue.sq_signals);
+	PROC_UNLOCK(p);
+	dset = pending.__bits[0];
+	return (copyout(&dset, (void *)a[0], sizeof(dset)));
+}
+
+/* sigsuspend(mask), sigsuspend_nocancel: the mask is passed by value. */
+int
+darwin_sigsuspend(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	sigset_t set;
+
+	SIGEMPTYSET(set);
+	set.__bits[0] = (uint32_t)a[0];
+	return (kern_sigsuspend(td, set));
+}
+
+/* ---- interval timers (ITIMER_REAL/VIRTUAL/PROF are 0, 1, 2 on both) ---- */
+
+static int
+darwin_itimerval_out(const struct itimerval *itv, void *uaddr)
+{
+	struct darwin_timeval dtv[2];
+
+	darwin_timeval_out(&itv->it_interval, &dtv[0]);
+	darwin_timeval_out(&itv->it_value, &dtv[1]);
+	return (copyout(dtv, uaddr, sizeof(dtv)));
+}
+
+/* setitimer(which, itv, oitv) */
+int
+darwin_setitimer(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct itimerval itv, oitv;
+	int error;
+
+	if (a[1] == 0) {
+		/* xnu (kern_time.c): a NULL new value only reads the old one */
+		error = kern_getitimer(td, (u_int)a[0], &oitv);
+	} else {
+		error = darwin_timeval_in((void *)a[1], &itv.it_interval);
+		if (error == 0)
+			error = darwin_timeval_in(
+			    (const struct darwin_timeval *)a[1] + 1,
+			    &itv.it_value);
+		if (error == 0)
+			error = kern_setitimer(td, (u_int)a[0], &itv, &oitv);
+	}
+	if (error == 0 && a[2] != 0)
+		error = darwin_itimerval_out(&oitv, (void *)a[2]);
+	return (error);
+}
+
+/* getitimer(which, itv) */
+int
+darwin_getitimer(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct itimerval itv;
+	int error;
+
+	error = kern_getitimer(td, (u_int)a[0], &itv);
+	if (error == 0)
+		error = darwin_itimerval_out(&itv, (void *)a[1]);
+	return (error);
 }
