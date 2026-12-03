@@ -179,6 +179,9 @@ struct __sigset;
 void	darwin_sendsig(void (*catcher)(int), struct ksiginfo *ksi,
 	    struct __sigset *mask);
 int	darwin_sigreturn(struct thread *, void *);
+int	darwin_trapsignal(struct thread *td, struct ksiginfo *ksi);
+/* mach_exception.c (mach.ko) */
+int	mach_exception_triage(int exception, int64_t code, int64_t subcode);
 
 /* darwin_ulock.c */
 void	darwin_ulock_init(void);

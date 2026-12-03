@@ -1,0 +1,56 @@
+/*
+ * exc.defs -- the exception messages the kernel sends to an exception port
+ * (msgh_id 2401-2403), 32-bit codes. Apple's osfmk/mach/exc.defs
+ * (xnu-7195, Darling's copy), generated here as KernelUser stubs only
+ * (tools/mach/gen-mig-servers.sh, gen_user): mach.ko is the client,
+ * the handler in user space runs libsystem's exc_server. The SECTOKEN /
+ * AUDITTOKEN server options are server-side only and left out.
+ *
+ * THREAD_STATE_MAX: 144 words (my choice). The stubs keep the request and
+ * the reply on the kernel stack, each with an inline state array of this
+ * bound; xnu arm64's 1296 words would be ~10 KB of a 16 KB stack in a
+ * fault path. The largest state sent is ARM_NEON_STATE64 (132 words), and
+ * the user-side server (libsystem's exc_server) takes any count up to its
+ * own bound.
+ */
+
+subsystem
+#if	KERNEL_USER
+	  KernelUser
+#endif
+		     exc 2401;
+
+#define	THREAD_STATE_MAX	144
+
+#include <mach/std_types.defs>
+#include <mach/mach_types.defs>
+
+ServerPrefix catch_;
+
+type exception_data_t		= array[*:2] of integer_t;
+type exception_type_t		= int;
+
+routine		exception_raise(
+			exception_port	: mach_port_t;
+			thread		: mach_port_t;
+			task		: mach_port_t;
+			exception	: exception_type_t;
+			code		: exception_data_t);
+
+routine		exception_raise_state(
+			exception_port	: mach_port_t;
+			exception	: exception_type_t;
+			code		: exception_data_t, const;
+		  inout flavor		: int;
+			old_state	: thread_state_t, const;
+		    out new_state	: thread_state_t);
+
+routine		exception_raise_state_identity(
+			exception_port  : mach_port_t;
+			thread          : mach_port_t;
+			task            : mach_port_t;
+			exception       : exception_type_t;
+			code            : exception_data_t;
+		  inout flavor          : int;
+			old_state       : thread_state_t;
+		    out new_state       : thread_state_t);

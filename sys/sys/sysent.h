@@ -161,6 +161,12 @@ struct sysentvec {
 					/* Only used on x86 */
 	struct regset	**sv_regset_begin;
 	struct regset	**sv_regset_end;
+	/*
+	 * m5 darwin: called first by trapsignal() for a fault; nonzero
+	 * means the ABI dealt with it (Darwin: a Mach exception handler
+	 * took it) and no signal is posted. It may change *ksi.
+	 */
+	int		(*sv_trapsignal)(struct thread *, struct ksiginfo *);
 };
 
 #define	SV_ILP32	0x000100	/* 32-bit executable. */

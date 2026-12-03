@@ -338,9 +338,10 @@ mach_neon_set(struct thread *td, const struct d_arm_neon_state64 *ns)
 
 /*
  * Read or write one flavor of td's state. buf holds count natural_t's;
- * a get writes *countp. The thread is stopped or is curthread.
+ * a get writes *countp. The thread is stopped or is curthread. Also used
+ * by exception delivery (mach_exception.c) on the faulting thread.
  */
-static kern_return_t
+kern_return_t
 mach_state_io(struct thread *td, int flavor, natural_t *buf,
     mach_msg_type_number_t *countp, bool set)
 {

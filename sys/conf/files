@@ -4686,6 +4686,9 @@ compat/mach/task_server.c		optional compat_mach compile-with "${NORMAL_C} ${COMP
 compat/mach/vm_map_server.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/thread_act_server.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/mach_thread_act.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
+compat/mach/exc_user.c			optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C} -D_MIG_KERNEL_SPECIFIC_CODE_=1"
+compat/mach/mach_exc_user.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C} -D_MIG_KERNEL_SPECIFIC_CODE_=1"
+compat/mach/mach_exception.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 
 # Linux Kernel Programming Interface
 compat/linuxkpi/common/src/linux_80211.c	optional compat_linuxkpi wlan \

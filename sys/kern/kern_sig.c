@@ -2131,6 +2131,10 @@ trapsignal(struct thread *td, ksiginfo_t *ksi)
 	int sig;
 
 	p = td->td_proc;
+	/* m5 darwin: the ABI may take the fault first (sysent.h) */
+	if (__predict_false(p->p_sysent->sv_trapsignal != NULL) &&
+	    p->p_sysent->sv_trapsignal(td, ksi) != 0)
+		return;
 	sig = ksi->ksi_signo;
 	KASSERT(_SIG_VALID(sig), ("invalid signal"));
 

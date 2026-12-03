@@ -112,8 +112,21 @@ cp "$SRCDIR"/sys/mach_debug/mach_debug_types.defs "$WORK/incl/mach_debug/"
 
 gen_one() {
     sub=$1
-    out="$SRCDIR/compat/mach/${sub}_server.c"
-    echo "==> generating $sub -> $out"
+    side=${2:-server}
+    out="$SRCDIR/compat/mach/${sub}_${side}.c"
+    echo "==> generating $sub ($side) -> $out"
+    if [ "$side" = user ]; then
+        # KernelUser stubs (the kernel as the client: exc, mach_exc).
+        # KERNEL_USER selects the subsystem directive; KERNEL_SERVER stays
+        # off, so mach_types.defs adds no intran/outtran: the ports are
+        # passed as ipc_port_t, as xnu's exception_deliver() does.
+        ${HOSTCC:-cc} -E -x c -D__MACH30__ -DKERNEL_USER=1 \
+            -I "$WORK/incl" "$WORK/incl/mach/${sub}.defs" \
+          | "$WORK/migcom" \
+                -user "$out" \
+                -server /dev/null \
+                -header "$SRCDIR/sys/mach/${sub}_gen.h"
+    else
     # KERNEL_SERVER must be defined. It does two unrelated jobs in Apple's
     # headers: it selects the *_from_user entry-point names, and it activates
     # the intran/destructor translations in mach_types.defs. We collapsed the
@@ -128,7 +141,40 @@ gen_one() {
             -server "$out" \
             -user /dev/null \
             -header "$SRCDIR/sys/mach/${sub}_gen.h"
+    fi
     [ -s "$out" ] || { echo "FAIL: $out empty"; exit 1; }
+
+    if [ "$side" = user ]; then
+        # A user stub includes only its header; the userland include set
+        # is in the header. Same rewrite as below, plus migcom's
+        # <kern/ipc_mig.h> (kernel-client code), which NextBSD keeps as
+        # sys/mach/ipc_mig.h, and the two headers every kernel file opens
+        # with.
+        hdr="$SRCDIR/sys/mach/${sub}_gen.h"
+        sed -i.bak \
+            -e '/#include <string\.h>/d' \
+            -e '/#include <mach\/boolean\.h>/d' \
+            -e 's|#include <kern/ipc_mig\.h>|#include <sys/mach/ipc_mig.h>|' \
+            -e 's|#include <mach/\(.*\)>|#include <sys/mach/\1>|' \
+            "$hdr"
+        rm -f "$hdr.bak"
+        if grep -q '#include <mach/\|#include <kern/\|#include <string\.h>' "$hdr"; then
+            echo "FAIL: userland includes survived in $hdr"
+            exit 1
+        fi
+        # The stub includes its header by bare name; it is in sys/sys/mach.
+        awk -v h="${sub}_gen.h" '
+            NR == 1 { print "#include <sys/cdefs.h>"; print "#include <sys/types.h>" }
+            $0 == "#include \"" h "\"" { print "#include <sys/mach/" h ">"; next }
+            { print }' "$out" > "$out.new" && mv "$out.new" "$out"
+        grep -q "#include <sys/mach/${sub}_gen.h>" "$out" || {
+            echo "FAIL: $out does not include its header as expected"
+            exit 1
+        }
+        echo "    rewrote the includes of $hdr to the kernel prologue"
+        echo "    $(wc -l < "$out") lines"
+        return 0
+    fi
 
     # Kernel include prologue.
     #
@@ -295,5 +341,11 @@ gen_one mach_vm
 # thread_act  3600-3615  (2026: written for darwin.ko from Apple's
 # thread_act.defs; see the header of sys/sys/mach/thread_act.defs)
 gen_one thread_act
+
+# exc 2401-2403, mach_exc 2405-2407: the exception messages, the kernel as
+# the client (KernelUser stubs, compat/mach/*_user.c). Sent by
+# mach_exception.c through mach_msg_rpc_from_kernel.
+gen_one exc user
+gen_one mach_exc user
 
 echo "==> MIG generation complete"

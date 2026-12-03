@@ -29,9 +29,15 @@
 #include <sys/lock.h>
 #include <sys/mutex.h>
 #include <sys/proc.h>
+#include <sys/resourcevar.h>
 #include <sys/signalvar.h>
 #include <sys/syscallsubr.h>
 #include <sys/ucontext.h>
+
+#include <vm/vm.h>
+#include <vm/vm_param.h>
+#include <vm/pmap.h>
+#include <vm/vm_map.h>
 
 #include <machine/armreg.h>
 #include <machine/frame.h>
@@ -296,4 +302,155 @@ darwin_sigreturn(struct thread *td, void *argp)
 	set.__bits[0] = uc.uc_sigmask;
 	(void)kern_sigprocmask(td, SIG_SETMASK, &set, NULL, 0);
 	return (EJUSTRETURN);
+}
+
+/* ---- faults as Mach exceptions ---- */
+
+/* SDK mach/exception_types.h, mach/arm/exception.h, mach/kern_return.h */
+#define	D_EXC_BAD_ACCESS		1
+#define	D_EXC_BAD_INSTRUCTION		2
+#define	D_EXC_ARITHMETIC		3
+#define	D_EXC_BREAKPOINT		6
+#define	D_KERN_INVALID_ADDRESS		1
+#define	D_KERN_PROTECTION_FAILURE	2
+#define	D_KERN_MEMORY_ERROR		10
+#define	D_EXC_ARM_UNDEFINED		1
+#define	D_EXC_ARM_BREAKPOINT		1
+#define	D_EXC_ARM_DA_ALIGN		0x101
+#define	D_EXC_ARM_FP_UNDEFINED		0
+#define	D_EXC_ARM_FP_IO			1
+#define	D_EXC_ARM_FP_DZ			2
+#define	D_EXC_ARM_FP_OF			3
+#define	D_EXC_ARM_FP_UF			4
+#define	D_EXC_ARM_FP_IX			5
+/* SDK sys/signal.h: Darwin si_code values (ILL_ and FPE_ differ) */
+#define	D_ILL_ILLTRP			2
+#define	D_BUS_ADRALN			1
+#define	D_SEGV_ACCERR			2
+#define	D_FPE_NOOP			0
+#define	D_FPE_FLTDIV			1
+#define	D_FPE_FLTOVF			2
+#define	D_FPE_FLTUND			3
+#define	D_FPE_FLTRES			4
+#define	D_FPE_FLTINV			5
+
+/*
+ * sv_trapsignal: a fault becomes the Mach exception xnu's arm64 sleh.c
+ * raises for it, offered to the thread's, task's and host's handlers
+ * (mach_exception_triage, mach.ko). If one takes it, no signal: the thread
+ * goes on with whatever state the handler left. If none does, the signal
+ * is xnu's: ux_exception() picks it (EXC_BAD_ACCESS: SIGSEGV only for
+ * KERN_INVALID_ADDRESS, else SIGBUS, except a protection fault in the
+ * stack's range, a stack overflow, which is SIGSEGV), and arm sendsig()'s
+ * si_code (SIGSEGV SEGV_ACCERR, SIGBUS BUS_ADRALN, SIGILL ILL_ILLTRP,
+ * SIGFPE from the FP code). A traced process keeps FreeBSD's handling, for
+ * FreeBSD's debuggers (my choice). xnu's forced SIG_DFL delivery of a
+ * stack overflow SIGSEGV without an alternate stack is not done.
+ */
+int
+darwin_trapsignal(struct thread *td, ksiginfo_t *ksi)
+{
+	struct proc *p = td->td_proc;
+	struct vmspace *vm = p->p_vmspace;
+	int64_t code, subcode;
+	uint64_t addr = (uintptr_t)ksi->ksi_addr;
+	uint32_t insn;
+	int exc, sig, sicode;
+
+	if ((p->p_flag & P_TRACED) != 0)
+		return (0);
+	insn = 0;
+	switch (ksi->ksi_signo) {
+	case SIGSEGV:
+		exc = D_EXC_BAD_ACCESS;
+		code = ksi->ksi_code == SEGV_ACCERR ?
+		    D_KERN_PROTECTION_FAILURE : D_KERN_INVALID_ADDRESS;
+		subcode = addr;
+		break;
+	case SIGBUS:
+		/*
+		 * vm_fault_trap() reports KERN_PROTECTION_FAILURE for a
+		 * non-FreeBSD ABI as SIGBUS with UCODE_PAGEFLT (12, defined
+		 * in vm_fault.c only); OBJERR/OOMERR are its other SIGBUSes.
+		 */
+		exc = D_EXC_BAD_ACCESS;
+		if (ksi->ksi_code == BUS_ADRALN)
+			code = D_EXC_ARM_DA_ALIGN;
+		else if (ksi->ksi_code == 12)		/* UCODE_PAGEFLT */
+			code = D_KERN_PROTECTION_FAILURE;
+		else
+			code = D_KERN_MEMORY_ERROR;
+		subcode = addr;
+		break;
+	case SIGILL:
+		exc = D_EXC_BAD_INSTRUCTION;
+		code = D_EXC_ARM_UNDEFINED;
+		(void)fueword32((void *)td->td_frame->tf_elr, &insn);
+		subcode = insn;
+		break;
+	case SIGTRAP:
+		exc = D_EXC_BREAKPOINT;
+		if (ksi->ksi_code == TRAP_TRACE) {	/* sleh.c single step */
+			code = 1;
+			subcode = 0;
+		} else {
+			code = D_EXC_ARM_BREAKPOINT;
+			subcode = td->td_frame->tf_elr;
+		}
+		break;
+	case SIGFPE:
+		exc = D_EXC_ARITHMETIC;
+		switch (ksi->ksi_code) {
+		case FPE_FLTINV:	code = D_EXC_ARM_FP_IO; break;
+		case FPE_FLTDIV:	code = D_EXC_ARM_FP_DZ; break;
+		case FPE_FLTOVF:	code = D_EXC_ARM_FP_OF; break;
+		case FPE_FLTUND:	code = D_EXC_ARM_FP_UF; break;
+		case FPE_FLTRES:	code = D_EXC_ARM_FP_IX; break;
+		default:		code = D_EXC_ARM_FP_UNDEFINED; break;
+		}
+		(void)fueword32((void *)td->td_frame->tf_elr, &insn);
+		subcode = insn;
+		break;
+	default:
+		return (0);
+	}
+
+	if (mach_exception_triage(exc, code, subcode) == 0)	/* KERN_SUCCESS */
+		return (1);
+
+	switch (exc) {
+	case D_EXC_BAD_ACCESS:
+		if (code == D_KERN_INVALID_ADDRESS)
+			sig = SIGSEGV;
+		else if (code == D_KERN_PROTECTION_FAILURE &&
+		    addr < vm->vm_stacktop &&
+		    addr >= vm->vm_stacktop - lim_max(td, RLIMIT_STACK))
+			sig = SIGSEGV;		/* stack overflow */
+		else
+			sig = SIGBUS;
+		sicode = sig == SIGSEGV ? D_SEGV_ACCERR : D_BUS_ADRALN;
+		break;
+	case D_EXC_BAD_INSTRUCTION:
+		sig = SIGILL;
+		sicode = D_ILL_ILLTRP;
+		break;
+	case D_EXC_ARITHMETIC:
+		sig = SIGFPE;
+		switch (code) {
+		case D_EXC_ARM_FP_UF:	sicode = D_FPE_FLTUND; break;
+		case D_EXC_ARM_FP_OF:	sicode = D_FPE_FLTOVF; break;
+		case D_EXC_ARM_FP_IO:	sicode = D_FPE_FLTINV; break;
+		case D_EXC_ARM_FP_DZ:	sicode = D_FPE_FLTDIV; break;
+		case D_EXC_ARM_FP_IX:	sicode = D_FPE_FLTRES; break;
+		default:		sicode = D_FPE_NOOP; break;
+		}
+		break;
+	default:			/* EXC_BREAKPOINT */
+		sig = SIGTRAP;
+		sicode = ksi->ksi_code;		/* TRAP_* are the same */
+		break;
+	}
+	ksi->ksi_signo = sig;
+	ksi->ksi_code = sicode;		/* darwin_si_code() passes these on */
+	return (0);
 }

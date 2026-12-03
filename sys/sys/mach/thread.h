@@ -668,6 +668,16 @@ kern_return_t	thread_swap_exception_ports(thread_act_t, exception_mask_t,
 		    exception_flavor_array_t);
 void		mach_thread_act_init(void);
 void		mach_thread_act_fini(void);
+kern_return_t	mach_state_io(struct thread *td, int flavor, natural_t *buf,
+		    mach_msg_type_number_t *countp, bool set);
+/*
+ * mach_exception.c: deliver a Mach exception for the current thread to
+ * its thread, task and host handlers (xnu exception_triage). KERN_SUCCESS
+ * if a handler took it (or its port died); else the caller posts the
+ * signal. darwin.ko calls it from its sv_trapsignal.
+ */
+kern_return_t	mach_exception_triage(int exception, int64_t code,
+		    int64_t subcode);
 /*
  * darwin.ko's: a thread's libdispatch queue address from its TSD base
  * (xnu thread_dispatchqaddr). Called with p held, unlocked.

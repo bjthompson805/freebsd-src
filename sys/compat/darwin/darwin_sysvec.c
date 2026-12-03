@@ -418,6 +418,7 @@ struct sysentvec darwin_sysvec = {
 	.sv_stackprot	= VM_PROT_READ | VM_PROT_WRITE,
 	.sv_copyout_strings = darwin_copyout_strings,
 	.sv_setregs	= darwin_exec_setregs,
+	.sv_trapsignal	= darwin_trapsignal,	/* faults as Mach exceptions */
 	.sv_flags	= SV_ABI_DARWIN | SV_LP64,
 	.sv_set_syscall_retval = darwin_set_syscall_retval,
 	.sv_fetch_syscall_args = darwin_fetch_syscall_args,

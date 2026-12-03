@@ -1,0 +1,47 @@
+/*
+ * mach_exc.defs -- the exception messages with 64-bit codes, for a handler
+ * set with MACH_EXCEPTION_CODES (msgh_id 2405-2407). Apple's
+ * osfmk/mach/mach_exc.defs (xnu-7195, Darling's copy), generated as
+ * KernelUser stubs only; see exc.defs (also for THREAD_STATE_MAX 144).
+ */
+
+subsystem
+#if	KERNEL_USER
+	  KernelUser
+#endif
+		     mach_exc 2405;
+
+#define	THREAD_STATE_MAX	144
+
+#include <mach/std_types.defs>
+#include <mach/mach_types.defs>
+
+ServerPrefix catch_;
+
+type mach_exception_data_t	= array[*:2] of int64_t;
+type exception_type_t		= int;
+
+routine		mach_exception_raise(
+			exception_port	: mach_port_t;
+			thread		: mach_port_t;
+			task		: mach_port_t;
+			exception	: exception_type_t;
+			code		: mach_exception_data_t);
+
+routine		mach_exception_raise_state(
+			exception_port	: mach_port_t;
+			exception	: exception_type_t;
+			code		: mach_exception_data_t, const;
+		  inout flavor		: int;
+			old_state	: thread_state_t, const;
+		    out new_state	: thread_state_t);
+
+routine		mach_exception_raise_state_identity(
+			exception_port  : mach_port_t;
+			thread          : mach_port_t;
+			task            : mach_port_t;
+			exception       : exception_type_t;
+			code            : mach_exception_data_t;
+		  inout flavor          : int;
+			old_state       : thread_state_t;
+		    out new_state       : thread_state_t);
