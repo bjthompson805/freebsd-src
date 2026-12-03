@@ -1,0 +1,7 @@
+#
+# GENERIC-MACH -- the M5 GENERIC kernel (4 KiB pages) with Mach IPC
+# (options COMPAT_MACH, from NextBSD), the base for running Darwin binaries.
+#
+include		GENERIC
+ident		GENERIC-MACH
+options 	COMPAT_MACH

@@ -2982,6 +2982,14 @@ knote_enqueue(struct knote *kn)
 	kqueue_wakeup(kq);
 }
 
+/* compat/mach's port-set filter (EVFILT_MACHPORT) queues its own knotes. */
+void mach_knote_enqueue(struct knote *kn);
+void
+mach_knote_enqueue(struct knote *kn)
+{
+	knote_enqueue(kn);
+}
+
 static void
 knote_dequeue(struct knote *kn)
 {
