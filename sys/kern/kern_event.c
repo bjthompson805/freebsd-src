@@ -1648,6 +1648,21 @@ kqueue_fo_release(int filt)
 }
 
 /*
+ * EV_UDATA_SPECIFIC (Darwin ABI, compat/darwin): such a registration names
+ * the knote with that udata, and a plain one names the plain knote, as
+ * xnu's kq_find_knote_and_kq_lock().
+ */
+static bool
+knote_udata_match(const struct knote *kn, const struct kevent *kev)
+{
+
+	if ((kev->flags & EV_UDATA_SPECIFIC) != 0)
+		return ((kn->kn_flags & EV_UDATA_SPECIFIC) != 0 &&
+		    kn->kn_kevent.udata == kev->udata);
+	return ((kn->kn_flags & EV_UDATA_SPECIFIC) == 0);
+}
+
+/*
  * A ref to kq (obtained via kqueue_acquire) must be held.
  */
 static int
@@ -1742,7 +1757,8 @@ findkn:
 		if (kev->ident < kq->kq_knlistsize) {
 			SLIST_FOREACH(kn, &kq->kq_knlist[kev->ident], kn_link) {
 				MPASS(kn->kn_kq == kq);
-				if (kev->filter == kn->kn_filter)
+				if (kev->filter == kn->kn_filter &&
+				    knote_udata_match(kn, kev))
 					break;
 			}
 		}
@@ -1773,7 +1789,8 @@ findkn:
 			SLIST_FOREACH(kn, list, kn_link) {
 				MPASS(kn->kn_kq == kq);
 				if (kev->ident == kn->kn_id &&
-				    kev->filter == kn->kn_filter)
+				    kev->filter == kn->kn_filter &&
+				    knote_udata_match(kn, kev))
 					break;
 			}
 		}
@@ -1893,7 +1910,9 @@ findkn:
 	kn_enter_flux(kn);
 	KQ_UNLOCK(kq);
 	knl = kn_list_lock(kn);
-	if ((kev->flags & EV_KEEPUDATA) == 0)
+	/* a udata-specific knote's udata is its name (xnu doesn't change it) */
+	if ((kev->flags & EV_KEEPUDATA) == 0 &&
+	    (kn->kn_flags & EV_UDATA_SPECIFIC) == 0)
 		kn->kn_kevent.udata = kev->udata;
 	if (!fops->f_isfd && fops->f_touch != NULL) {
 		fops->f_touch(kn, kev, EVENT_REGISTER);
