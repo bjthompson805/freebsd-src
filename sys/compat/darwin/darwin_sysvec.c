@@ -616,6 +616,19 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(475, darwin_mkdirat, 3, "mkdirat");
 	darwin_sysent_set(138, darwin_utimes, 2, "utimes");
 	darwin_sysent_set(139, darwin_futimes, 2, "futimes");
+	darwin_sysent_set(341, darwin_stat64_extended, 4, "stat64_extended");
+	darwin_sysent_set(342, darwin_lstat64_extended, 4, "lstat64_extended");
+	darwin_sysent_set(343, darwin_fstat64_extended, 4, "fstat64_extended");
+	darwin_sysent_set(286, darwin_gettid, 2, "gettid");
+	/* darwin_xattr.c */
+	darwin_sysent_set(234, darwin_getxattr, 6, "getxattr");
+	darwin_sysent_set(235, darwin_fgetxattr, 6, "fgetxattr");
+	darwin_sysent_set(236, darwin_setxattr, 6, "setxattr");
+	darwin_sysent_set(237, darwin_fsetxattr, 6, "fsetxattr");
+	darwin_sysent_set(238, darwin_removexattr, 3, "removexattr");
+	darwin_sysent_set(239, darwin_fremovexattr, 3, "fremovexattr");
+	darwin_sysent_set(240, darwin_listxattr, 4, "listxattr");
+	darwin_sysent_set(241, darwin_flistxattr, 4, "flistxattr");
 	darwin_sysent_set(191, darwin_pathconf, 2, "pathconf");
 	darwin_sysent_set(192, darwin_fpathconf, 2, "fpathconf");
 	darwin_sysent_set(93, darwin_select, 5, "select");

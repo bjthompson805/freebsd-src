@@ -246,6 +246,56 @@ darwin_fstatat64(struct thread *td, void *argp)
 	return (error != 0 ? error : darwin_stat_out(&sb, (void *)a[2]));
 }
 
+/*
+ * stat64_extended(path, ub, xsecurity, xsecurity_size), lstat64_extended,
+ * fstat64_extended (341-343): stat64 plus the file's ACL as a kauth filesec.
+ * No ACL is reported here (my choice: FreeBSD's ACLs aren't translated), so
+ * *xsecurity_size gets 0, as xnu stores for a file without one
+ * (KAUTH_FILESEC_NONE).
+ */
+static int
+darwin_stat_extended(struct thread *td, register_t *a,
+    int (*statfn)(struct thread *, void *))
+{
+	uint64_t zero = 0;
+	int error;
+
+	if ((error = statfn(td, a)) != 0)
+		return (error);
+	if (a[2] != 0 && a[3] != 0)
+		error = copyout(&zero, (void *)a[3], sizeof(zero));
+	return (error);
+}
+
+int
+darwin_stat64_extended(struct thread *td, void *argp)
+{
+
+	return (darwin_stat_extended(td, argp, darwin_stat64));
+}
+
+int
+darwin_lstat64_extended(struct thread *td, void *argp)
+{
+
+	return (darwin_stat_extended(td, argp, darwin_lstat64));
+}
+
+int
+darwin_fstat64_extended(struct thread *td, void *argp)
+{
+
+	return (darwin_stat_extended(td, argp, darwin_fstat64));
+}
+
+/* gettid(uidp, gidp): no per-thread identity here; xnu then says ESRCH. */
+int
+darwin_gettid(struct thread *td __unused, void *argp __unused)
+{
+
+	return (ESRCH);
+}
+
 /* ---- mmap(2), madvise(2) ---- */
 
 #define	D_MAP_SHARED		0x0001
@@ -740,14 +790,22 @@ darwin_linkat(struct thread *td, void *argp)
 	    darwin_atflags((int)a[4])));
 }
 
-/* unlinkat(fd, path, flag): AT_REMOVEDIR makes it rmdir, as FreeBSD's. */
+/*
+ * unlinkat(fd, path, flag), xnu vfs_syscalls.c: AT_REMOVEDIR or
+ * AT_REMOVEDIR_DATALESS (0x100, what Darwin's rm uses) makes it rmdir; any
+ * other flag is EINVAL.
+ */
+#define	D_AT_REMOVEDIR_DATALESS	0x0100
+
 int
 darwin_unlinkat(struct thread *td, void *argp)
 {
 	register_t *a = argp;
-	int fd = darwin_atfd((int)a[0]);
+	int fd = darwin_atfd((int)a[0]), flag = (int)a[2];
 
-	if (darwin_atflags((int)a[2]) & AT_REMOVEDIR)
+	if (flag & ~(D_AT_REMOVEDIR | D_AT_REMOVEDIR_DATALESS))
+		return (EINVAL);
+	if (flag & (D_AT_REMOVEDIR | D_AT_REMOVEDIR_DATALESS))
 		return (kern_frmdirat(td, fd, (const char *)a[1], FD_NONE,
 		    UIO_USERSPACE, 0));
 	return (kern_funlinkat(td, fd, (const char *)a[1], FD_NONE,

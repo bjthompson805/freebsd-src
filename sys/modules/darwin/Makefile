@@ -15,6 +15,7 @@ SRCS=	darwin_commpage.c \
 	darwin_sysvec.c \
 	darwin_ulock.c \
 	darwin_workq.c \
+	darwin_xattr.c \
 	imgact_macho.c \
 	vnode_if.h
 

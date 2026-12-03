@@ -92,6 +92,20 @@ int	darwin_futimes(struct thread *, void *);
 int	darwin_select(struct thread *, void *);
 int	darwin_pathconf(struct thread *, void *);
 int	darwin_fpathconf(struct thread *, void *);
+int	darwin_stat64_extended(struct thread *, void *);
+int	darwin_lstat64_extended(struct thread *, void *);
+int	darwin_fstat64_extended(struct thread *, void *);
+int	darwin_gettid(struct thread *, void *);
+
+/* darwin_xattr.c */
+int	darwin_getxattr(struct thread *, void *);
+int	darwin_fgetxattr(struct thread *, void *);
+int	darwin_setxattr(struct thread *, void *);
+int	darwin_fsetxattr(struct thread *, void *);
+int	darwin_removexattr(struct thread *, void *);
+int	darwin_fremovexattr(struct thread *, void *);
+int	darwin_listxattr(struct thread *, void *);
+int	darwin_flistxattr(struct thread *, void *);
 
 /*
  * Darwin's LP64 struct timeval: tv_sec long, tv_usec int (__darwin_suseconds_t),
