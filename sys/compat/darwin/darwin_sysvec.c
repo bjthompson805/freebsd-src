@@ -38,6 +38,8 @@
 #include <machine/frame.h>
 #include <machine/pcb.h>
 
+#include <sys/mach/mk_timer.h>
+
 #include <compat/darwin/darwin.h>
 
 int darwin_debug = 0;
@@ -616,6 +618,8 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(169, darwin_csops, 4, "csops");
 	darwin_sysent_set(483, darwin_csrctl, 3, "csrctl");
 	darwin_sysent_set(142, darwin_gethostuuid, 2, "gethostuuid");
+	darwin_sysent_set(266, darwin_shm_open, 3, "shm_open");
+	darwin_sysent_set(267, darwin_shm_unlink, 1, "shm_unlink");
 	darwin_sysent_set(427, darwin_fsgetpath, 4, "fsgetpath");
 	darwin_sysent_set(220, darwin_getattrlist, 5, "getattrlist");
 	darwin_sysent_set(228, darwin_getattrlist, 5, "fgetattrlist");
@@ -775,6 +779,17 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(DARWIN_MACH_BASE + 39,
 	    sys_semaphore_timedwait_signal_trap, 4,
 	    "semaphore_timedwait_signal_trap");
+	/* Mach timer ports, from mach.ko (mach_mk_timer.c) */
+	darwin_sysent_set(DARWIN_MACH_BASE + 91, mach_mk_timer_create, 0,
+	    "mk_timer_create_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 92, mach_mk_timer_destroy, 1,
+	    "mk_timer_destroy_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 93, mach_mk_timer_arm, 2,
+	    "mk_timer_arm_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 94, mach_mk_timer_cancel, 2,
+	    "mk_timer_cancel_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 95, mach_mk_timer_arm_leeway, 4,
+	    "mk_timer_arm_leeway_trap");
 	darwin_sysent_set(334, darwin_semwait_signal, 6, "__semwait_signal");
 	darwin_sysent_set(423, darwin_semwait_signal, 6,
 	    "__semwait_signal_nocancel");

@@ -189,6 +189,7 @@ mach_msg_size_t mig_reply_size;
 #include <sys/mach/vm_map_server.h>
 /* thread_act_server.c (generated from thread_act.defs) */
 extern const struct thread_act_subsystem thread_act_subsystem;
+#include <sys/mach/mk_timer.h>
 
 #if 0
 #include <sys/mach/bootstrap_server.h>
@@ -502,6 +503,10 @@ ipc_kobject_destroy(
 	    case IKOT_DEVICE:
 	    case IKOT_SEMAPHORE:
 	    case IKOT_LOCK_SET:
+		break;
+
+	    case IKOT_TIMER:		/* mach_mk_timer.c, as xnu */
+		mk_timer_port_destroy(port);
 		break;
 
 	    default:

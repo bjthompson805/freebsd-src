@@ -48,6 +48,7 @@
 #include <sys/mach/ipc/ipc_entry.h>
 #include <sys/mach/ipc/ipc_port.h>
 #include <sys/mach/ipc/ipc_pset.h>
+#include <sys/mach/mk_timer.h>
 #include <sys/selinfo.h>
 #include <sys/event.h>
 
@@ -335,6 +336,7 @@ mach_mod_init(void)
 		return (EINVAL);
 	}
 	mach_thread_act_init();	/* thread_suspend's AST */
+	mach_mk_timer_init();	/* mk_timer's taskqueue */
 	/*
 	 * Out-of-tree workaround: stock FreeBSD's kqueue_add_filteropts
 	 * rejects EVFILT_MACHPORT (-16) because it's out of bounds —
@@ -405,6 +407,7 @@ mach_mod_uninit(void)
 		return (err);	/* a kqueue still uses the filter */
 	syscall_helper_unregister(osx_syscalls);
 	mach_thread_act_fini();
+	mach_mk_timer_fini();
 	return (0);
 }
 

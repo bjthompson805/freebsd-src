@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #include <sys/syscallsubr.h>
 #include <sys/sysent.h>
+#include <sys/sysproto.h>
 #include <sys/unistd.h>
 #include <sys/uuid.h>
 #include <sys/vnode.h>
@@ -664,6 +665,62 @@ darwin_gethostuuid(struct thread *td, void *argp)
 		return (EINVAL);
 	be_uuid_enc(buf, &uuid);
 	return (copyout(buf, (void *)a[0], sizeof(buf)));
+}
+
+/*
+ * POSIX shared memory names, as xnu-7195 posix_shm.c pshm_get_name: at
+ * most PSHMNAMLEN (31) characters (ENAMETOOLONG) and at least one (EINVAL).
+ */
+#define	D_PSHMNAMLEN	31
+static int
+darwin_shm_name(const char *uname)
+{
+	char name[D_PSHMNAMLEN + 1];
+	size_t len;
+	int error;
+
+	error = copyinstr(uname, name, sizeof(name), &len);
+	if (error != 0)
+		return (error);
+	return (len < 2 ? EINVAL : 0);
+}
+
+/*
+ * shm_open(name, oflag, mode): FreeBSD's POSIX shared memory objects,
+ * close-on-exec as xnu's. xnu ignores open flags other than the access
+ * mode, O_CREAT, O_EXCL and O_TRUNC, so the rest are dropped here (FreeBSD
+ * refuses them). My choices: FreeBSD's names must start with '/', so a
+ * Darwin name without one gets EINVAL; and O_WRONLY opens O_RDWR, as
+ * FreeBSD has no write-only object.
+ */
+int
+darwin_shm_open(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	int error, flags;
+
+	if ((error = darwin_shm_name((const char *)a[0])) != 0)
+		return (error);
+	flags = darwin_oflags((int)a[1]);
+	if ((flags & O_ACCMODE) == O_WRONLY)
+		flags = (flags & ~O_ACCMODE) | O_RDWR;
+	flags &= O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC;
+	return (kern_shm_open(td, (const char *)a[0], flags | O_CLOEXEC,
+	    (mode_t)a[2] & ALLPERMS, NULL));
+}
+
+/* shm_unlink(name) */
+int
+darwin_shm_unlink(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct shm_unlink_args ua;
+	int error;
+
+	if ((error = darwin_shm_name((const char *)a[0])) != 0)
+		return (error);
+	ua.path = (const char *)a[0];
+	return (sys_shm_unlink(td, &ua));
 }
 
 /* csrctl(op, buffer, size): no System Integrity Protection to consult. */

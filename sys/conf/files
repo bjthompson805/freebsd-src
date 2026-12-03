@@ -4668,6 +4668,7 @@ compat/mach/mach_host_priv.c		optional compat_mach compile-with "${NORMAL_C} ${C
 compat/mach/mach_host_server.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/mach_host.c			optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/mach_misc.c			optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
+compat/mach/mach_mk_timer.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/mach_module.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/mach_port_server.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/mach_processor.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
