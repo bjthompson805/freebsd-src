@@ -20,12 +20,14 @@
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/mutex.h>
+#include <sys/namei.h>
 #include <sys/proc.h>
 #include <sys/random.h>
 #include <sys/resourcevar.h>
 #include <sys/stat.h>
 #include <sys/syscallsubr.h>
 #include <sys/sysent.h>
+#include <sys/unistd.h>
 #include <sys/vnode.h>
 
 #include <vm/vm.h>
@@ -722,6 +724,89 @@ darwin_renameat(struct thread *td, void *argp)
 
 	return (kern_renameat(td, darwin_atfd((int)a[0]), (const char *)a[1],
 	    darwin_atfd((int)a[2]), (const char *)a[3], UIO_USERSPACE, 0));
+}
+
+/* ---- pathconf, fpathconf (191, 192) ---- */
+
+/*
+ * _PC_* names, Darwin -> FreeBSD (constprobe.sh pathconf): 1-9 are the same,
+ * the POSIX names after them moved. Darwin's CASE_SENSITIVE is answered from
+ * FreeBSD's _PC_CASE_INSENSITIVE (1 where that isn't supported) and
+ * CASE_PRESERVING is 1 (my choice: FreeBSD's filesystems keep case). Other
+ * Darwin-only names (NAME_CHARS_MAX, EXTENDED_SECURITY_NP, AUTH_OPAQUE_NP,
+ * 2_SYMLINKS, XATTR_SIZE_BITS) get EINVAL and a log line.
+ */
+#define	D_PC_CASE_SENSITIVE	0x0b
+#define	D_PC_CASE_PRESERVING	0x0c
+
+static const struct {
+	int	darwin;
+	int	freebsd;
+} darwin_pc_names[] = {
+	{ 0x10, _PC_ALLOC_SIZE_MIN }, { 0x11, _PC_ASYNC_IO },
+	{ 0x12, _PC_FILESIZEBITS }, { 0x13, _PC_PRIO_IO },
+	{ 0x14, _PC_REC_INCR_XFER_SIZE }, { 0x15, _PC_REC_MAX_XFER_SIZE },
+	{ 0x16, _PC_REC_MIN_XFER_SIZE }, { 0x17, _PC_REC_XFER_ALIGN },
+	{ 0x18, _PC_SYMLINK_MAX }, { 0x19, _PC_SYNC_IO },
+	{ 0x1b, _PC_MIN_HOLE_SIZE },
+};
+
+static int
+darwin_pathconf_common(struct thread *td, const char *path, int fd, int name)
+{
+	long value;
+	int error, fname, i;
+
+	if (name == D_PC_CASE_PRESERVING) {
+		td->td_retval[0] = 1;
+		return (0);
+	}
+	fname = -1;
+	if (name >= 1 && name <= 9)
+		fname = name;
+	else if (name == D_PC_CASE_SENSITIVE)
+		fname = _PC_CASE_INSENSITIVE;
+	for (i = 0; fname < 0 && i < nitems(darwin_pc_names); i++)
+		if (darwin_pc_names[i].darwin == name)
+			fname = darwin_pc_names[i].freebsd;
+	if (fname < 0) {
+		DARWIN_DPRINTF("pid %d: pathconf name %d not translated\n",
+		    td->td_proc->p_pid, name);
+		return (EINVAL);
+	}
+	if (path != NULL)
+		error = kern_pathconf(td, path, UIO_USERSPACE, fname, FOLLOW,
+		    &value);
+	else
+		error = kern_fpathconf(td, fd, fname, &value);
+	if (name == D_PC_CASE_SENSITIVE) {
+		if (error == EINVAL) {
+			error = 0;
+			value = 0;
+		}
+		value = !value;
+	}
+	if (error == 0)
+		td->td_retval[0] = value;
+	return (error);
+}
+
+/* pathconf(path, name) */
+int
+darwin_pathconf(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (darwin_pathconf_common(td, (const char *)a[0], -1, (int)a[1]));
+}
+
+/* fpathconf(fd, name) */
+int
+darwin_fpathconf(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (darwin_pathconf_common(td, NULL, (int)a[0], (int)a[1]));
 }
 
 /* ---- calls taking a Darwin struct timeval ---- */

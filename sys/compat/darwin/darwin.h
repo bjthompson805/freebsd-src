@@ -37,6 +37,22 @@ extern char darwin_emul_path[];
 
 int	darwin_sysvec_init(void);
 void	darwin_sysvec_fini(void);
+int	darwin_errno(int error);
+
+/* darwin_socket.c */
+int	darwin_socket(struct thread *, void *);
+int	darwin_socketpair(struct thread *, void *);
+int	darwin_bind(struct thread *, void *);
+int	darwin_connect(struct thread *, void *);
+int	darwin_accept(struct thread *, void *);
+int	darwin_getsockname(struct thread *, void *);
+int	darwin_getpeername(struct thread *, void *);
+int	darwin_sendto(struct thread *, void *);
+int	darwin_recvfrom(struct thread *, void *);
+int	darwin_sendmsg(struct thread *, void *);
+int	darwin_recvmsg(struct thread *, void *);
+int	darwin_setsockopt(struct thread *, void *);
+int	darwin_getsockopt(struct thread *, void *);
 
 /* darwin_file.c */
 int	darwin_open(struct thread *, void *);
@@ -74,6 +90,8 @@ int	darwin_renameat(struct thread *, void *);
 int	darwin_utimes(struct thread *, void *);
 int	darwin_futimes(struct thread *, void *);
 int	darwin_select(struct thread *, void *);
+int	darwin_pathconf(struct thread *, void *);
+int	darwin_fpathconf(struct thread *, void *);
 
 /*
  * Darwin's LP64 struct timeval: tv_sec long, tv_usec int (__darwin_suseconds_t),

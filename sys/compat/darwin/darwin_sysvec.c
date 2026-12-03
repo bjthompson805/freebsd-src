@@ -62,7 +62,7 @@ static struct sysent darwin_sysent[DARWIN_SYS_SIZE];
 static const char *darwin_syscallnames[DARWIN_SYS_SIZE];
 
 /* FreeBSD errno -> Darwin errno, where they differ (from both errno.h files). */
-static int
+int
 darwin_errno(int error)
 {
 	switch (error) {
@@ -479,6 +479,8 @@ static const struct {
 	/* struct pollfd and the POLL* bits Darwin shares are FreeBSD's */
 	{ 230,	SYS_poll,	"poll" },
 	{ 310,	SYS_getsid,	"getsid" },
+	{ 106,	SYS_listen,	"listen" },
+	{ 134,	SYS_shutdown,	"shutdown" },	/* SHUT_* are the same */
 	{ 408,	SYS_fsync,	"fsync_nocancel" },
 	{ 411,	SYS_readv,	"readv_nocancel" },
 	{ 412,	SYS_writev,	"writev_nocancel" },
@@ -613,10 +615,32 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(475, darwin_mkdirat, 3, "mkdirat");
 	darwin_sysent_set(138, darwin_utimes, 2, "utimes");
 	darwin_sysent_set(139, darwin_futimes, 2, "futimes");
+	darwin_sysent_set(191, darwin_pathconf, 2, "pathconf");
+	darwin_sysent_set(192, darwin_fpathconf, 2, "fpathconf");
 	darwin_sysent_set(93, darwin_select, 5, "select");
 	darwin_sysent_set(407, darwin_select, 5, "select_nocancel");
 	/* darwin_ioctl.c */
 	darwin_sysent_set(54, darwin_ioctl, 3, "ioctl");
+	/* darwin_socket.c */
+	darwin_sysent_set(97, darwin_socket, 3, "socket");
+	darwin_sysent_set(135, darwin_socketpair, 4, "socketpair");
+	darwin_sysent_set(104, darwin_bind, 3, "bind");
+	darwin_sysent_set(98, darwin_connect, 3, "connect");
+	darwin_sysent_set(409, darwin_connect, 3, "connect_nocancel");
+	darwin_sysent_set(30, darwin_accept, 3, "accept");
+	darwin_sysent_set(404, darwin_accept, 3, "accept_nocancel");
+	darwin_sysent_set(32, darwin_getsockname, 3, "getsockname");
+	darwin_sysent_set(31, darwin_getpeername, 3, "getpeername");
+	darwin_sysent_set(133, darwin_sendto, 6, "sendto");
+	darwin_sysent_set(413, darwin_sendto, 6, "sendto_nocancel");
+	darwin_sysent_set(29, darwin_recvfrom, 6, "recvfrom");
+	darwin_sysent_set(403, darwin_recvfrom, 6, "recvfrom_nocancel");
+	darwin_sysent_set(28, darwin_sendmsg, 3, "sendmsg");
+	darwin_sysent_set(402, darwin_sendmsg, 3, "sendmsg_nocancel");
+	darwin_sysent_set(27, darwin_recvmsg, 3, "recvmsg");
+	darwin_sysent_set(401, darwin_recvmsg, 3, "recvmsg_nocancel");
+	darwin_sysent_set(105, darwin_setsockopt, 5, "setsockopt");
+	darwin_sysent_set(118, darwin_getsockopt, 5, "getsockopt");
 	/* darwin_proc.c */
 	darwin_sysent_set(48, darwin_sigprocmask, 3, "sigprocmask");
 	darwin_sysent_set(520, darwin_terminate_with_payload, 7,

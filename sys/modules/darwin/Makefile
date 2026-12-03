@@ -10,6 +10,7 @@ SRCS=	darwin_commpage.c \
 	darwin_psynch_glue.c \
 	darwin_pthread.c \
 	darwin_signal.c \
+	darwin_socket.c \
 	darwin_sysctl.c \
 	darwin_sysvec.c \
 	darwin_ulock.c \
