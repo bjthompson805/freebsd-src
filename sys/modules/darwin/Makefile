@@ -1,0 +1,8 @@
+.PATH: ${SRCTOP}/sys/compat/darwin
+
+KMOD=	darwin
+SRCS=	darwin_sysvec.c \
+	imgact_macho.c \
+	vnode_if.h
+
+.include <bsd.kmod.mk>

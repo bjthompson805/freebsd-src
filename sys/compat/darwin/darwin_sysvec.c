@@ -1,0 +1,402 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Darwin (macOS) arm64 ABI: the sysentvec Mach-O processes run under.
+ *
+ * Darwin enters the kernel with `svc #0x80` and the call number in x16:
+ * x16 >= 0 is a BSD syscall, x16 < 0 is Mach trap -x16, x16 == 0 is the
+ * indirect syscall(2) with the number in x0. BSD errors come back as they do
+ * on FreeBSD (carry set, errno in x0), with Darwin's errno numbers.
+ *
+ * Mach traps reuse the handlers of options COMPAT_MACH (NextBSD), found
+ * through the FreeBSD syscall slots it registered (sysctl mach.syscall.*).
+ */
+
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/exec.h>
+#include <sys/imgact.h>
+#include <sys/kernel.h>
+#include <sys/lock.h>
+#include <sys/mutex.h>
+#include <sys/proc.h>
+#include <sys/signalvar.h>
+#include <sys/syscall.h>
+#include <sys/sysctl.h>
+#include <sys/sysent.h>
+
+#include <vm/vm.h>
+#include <vm/vm_param.h>
+#include <vm/pmap.h>
+#include <vm/vm_map.h>
+
+#include <machine/armreg.h>
+#include <machine/frame.h>
+
+#include <compat/darwin/darwin.h>
+
+int darwin_debug = 0;
+int darwin_nodyld = 0;
+
+static SYSCTL_NODE(_compat, OID_AUTO, darwin, CTLFLAG_RW | CTLFLAG_MPSAFE, 0,
+    "Darwin (macOS) binary compatibility");
+SYSCTL_INT(_compat_darwin, OID_AUTO, debug, CTLFLAG_RWTUN, &darwin_debug, 0,
+    "Log Mach-O execs and unimplemented Darwin calls");
+SYSCTL_INT(_compat_darwin, OID_AUTO, nodyld, CTLFLAG_RWTUN, &darwin_nodyld, 0,
+    "Testing: ignore LC_LOAD_DYLINKER and enter LC_MAIN directly");
+
+static struct sysent darwin_sysent[DARWIN_SYS_SIZE];
+static const char *darwin_syscallnames[DARWIN_SYS_SIZE];
+
+/* FreeBSD errno -> Darwin errno, where they differ (from both errno.h files). */
+static int
+darwin_errno(int error)
+{
+	switch (error) {
+	case EIDRM:		return (90);
+	case ENOMSG:		return (91);
+	case ECANCELED:		return (89);
+	case EILSEQ:		return (92);
+	case ENOATTR:		return (93);
+	case EDOOFUS:		return (EINVAL);
+	case EBADMSG:		return (94);
+	case EMULTIHOP:		return (95);
+	case ENOLINK:		return (97);
+	case EPROTO:		return (100);
+	case ENOTCAPABLE:	return (107);
+	case ECAPMODE:		return (EPERM);
+	case ENOTRECOVERABLE:	return (104);
+	case EOWNERDEAD:	return (105);
+	case EINTEGRITY:	return (EIO);
+	/*
+	 * FreeBSD's EOPNOTSUPP is 45, Darwin's ENOTSUP; Darwin's EOPNOTSUPP
+	 * is 102. 45 is kept until a caller shows which one it expects.
+	 */
+	default:		return (error);
+	}
+}
+
+static int
+darwin_nosys(struct thread *td, void *args __unused)
+{
+	static struct timeval last;
+	static int count;
+	u_int code = td->td_sa.code;
+
+	if (ppsratecheck(&last, &count, 20)) {
+		if (code >= DARWIN_MACH_BASE && code < DARWIN_SYS_SIZE)
+			printf("darwin: pid %d (%s): unimplemented Mach trap "
+			    "-%u\n", td->td_proc->p_pid, td->td_proc->p_comm,
+			    code - DARWIN_MACH_BASE);
+		else
+			printf("darwin: pid %d (%s): unimplemented syscall "
+			    "%d\n", td->td_proc->p_pid, td->td_proc->p_comm,
+			    (int)td->td_sa.original_code);
+	}
+	return (ENOSYS);
+}
+
+static struct sysent darwin_nosys_sysent = {
+	.sy_narg = 0,
+	.sy_call = darwin_nosys,
+	.sy_thrcnt = SY_THR_STATIC,
+};
+
+static int
+darwin_fetch_syscall_args(struct thread *td)
+{
+	struct syscall_args *sa = &td->td_sa;
+	register_t *ap = td->td_frame->tf_x;
+	int64_t num = (int64_t)ap[16];
+	int first = 0;
+
+	if (num == 0) {			/* syscall(number, ...) */
+		num = (int64_t)ap[0];
+		first = 1;
+	}
+	sa->original_code = (u_int)num;
+	if (num > 0 && num < DARWIN_SYS_MAXSYSCALL) {
+		sa->code = num;
+		sa->callp = &darwin_sysent[num];
+	} else if (num < 0 && -num < DARWIN_MACH_MAXTRAP && first == 0) {
+		sa->code = DARWIN_MACH_BASE - num;
+		sa->callp = &darwin_sysent[sa->code];
+	} else {
+		sa->code = (u_int)num;
+		sa->callp = &darwin_nosys_sysent;
+	}
+	memcpy(sa->args, &ap[first], nitems(sa->args) * sizeof(register_t));
+	td->td_retval[0] = 0;
+	td->td_retval[1] = 0;
+	return (0);
+}
+
+static void
+darwin_set_syscall_retval(struct thread *td, int error)
+{
+
+	cpu_set_syscall_retval(td, error);
+	/* Mach traps return kern_return_t values; leave those alone. */
+	if (__predict_false(error > 0) && td->td_sa.code < DARWIN_MACH_BASE)
+		td->td_frame->tf_x[0] = darwin_errno(error);
+}
+
+/*
+ * The initial stack, as xnu builds it (top down): the argument, environment
+ * and "apple" strings, then 16-byte aligned at sp:
+ *
+ *	[mach_header *]	only when dyld is entered (imgp->reloc_base != 0)
+ *	argc
+ *	argv[0..argc-1], NULL
+ *	envp[0..envc-1], NULL
+ *	apple[0..], NULL	"executable_path=...", "stack_guard=...", ...
+ */
+#define	DARWIN_NAPPLE	4
+
+static int
+darwin_copyout_strings(struct image_params *imgp, uintptr_t *stack_base)
+{
+	char apple[DARWIN_NAPPLE][96];
+	uintptr_t applep[DARWIN_NAPPLE];
+	uint64_t rnd[4];
+	uintptr_t destp, ustringp, *vectp;
+	char *stringp;
+	size_t len;
+	int argc, envc, i, nvec;
+
+	destp = PROC_PS_STRINGS(imgp->proc);
+	imgp->ps_strings = (void *)destp;
+
+	arc4rand(rnd, sizeof(rnd), 0);
+	snprintf(apple[0], sizeof(apple[0]), "executable_path=%s",
+	    imgp->execpath != NULL ? imgp->execpath : imgp->args->fname);
+	snprintf(apple[1], sizeof(apple[1]), "stack_guard=0x%jx",
+	    (uintmax_t)(rnd[0] & ~0xffUL));
+	snprintf(apple[2], sizeof(apple[2]), "malloc_entropy=0x%jx,0x%jx",
+	    (uintmax_t)rnd[1], (uintmax_t)rnd[2]);
+	snprintf(apple[3], sizeof(apple[3]), "ptr_munge=0x%jx",
+	    (uintmax_t)rnd[3]);
+	for (i = 0; i < DARWIN_NAPPLE; i++) {
+		len = strlen(apple[i]) + 1;
+		destp -= len;
+		if (copyout(apple[i], (void *)destp, len) != 0)
+			return (EFAULT);
+		applep[i] = destp;
+	}
+
+	/* Argument and environment strings, as one block. */
+	destp -= ARG_MAX - imgp->args->stringspace;
+	destp = rounddown2(destp, sizeof(void *));
+	ustringp = destp;
+	if (copyout(imgp->args->begin_argv, (void *)ustringp,
+	    ARG_MAX - imgp->args->stringspace) != 0)
+		return (EFAULT);
+
+	argc = imgp->args->argc;
+	envc = imgp->args->envc;
+	nvec = (imgp->reloc_base != 0) + 1 + argc + 1 + envc + 1 +
+	    DARWIN_NAPPLE + 1;
+	vectp = (uintptr_t *)rounddown2(destp - nvec * sizeof(uintptr_t), 16);
+	*stack_base = (uintptr_t)vectp;
+
+	if (imgp->reloc_base != 0 && suword(vectp++, imgp->reloc_base) != 0)
+		return (EFAULT);
+	if (suword(vectp++, argc) != 0)
+		return (EFAULT);
+
+	stringp = imgp->args->begin_argv;
+	imgp->argv = vectp;
+	for (i = 0; i < argc; i++) {
+		if (suword(vectp++, ustringp) != 0)
+			return (EFAULT);
+		len = strlen(stringp) + 1;
+		stringp += len;
+		ustringp += len;
+	}
+	if (suword(vectp++, 0) != 0)
+		return (EFAULT);
+
+	imgp->envv = vectp;
+	for (i = 0; i < envc; i++) {
+		if (suword(vectp++, ustringp) != 0)
+			return (EFAULT);
+		len = strlen(stringp) + 1;
+		stringp += len;
+		ustringp += len;
+	}
+	if (suword(vectp++, 0) != 0)
+		return (EFAULT);
+
+	for (i = 0; i < DARWIN_NAPPLE; i++)
+		if (suword(vectp++, applep[i]) != 0)
+			return (EFAULT);
+	if (suword(vectp, 0) != 0)
+		return (EFAULT);
+	return (0);
+}
+
+/* Everything is laid out by darwin_copyout_strings(). */
+static int
+darwin_fixup(uintptr_t *stack_base __unused, struct image_params *imgp __unused)
+{
+
+	return (0);
+}
+
+static void
+darwin_exec_setregs(struct thread *td, struct image_params *imgp,
+    uintptr_t stack)
+{
+	struct trapframe *tf = td->td_frame;
+
+	exec_setregs(td, imgp, stack);
+	tf->tf_x[0] = 0;
+	tf->tf_lr = 0;
+	if (imgp->reloc_base == 0) {
+		/* Entering the program itself: main(argc, argv, envp, apple). */
+		tf->tf_x[0] = imgp->args->argc;
+		tf->tf_x[1] = (uintptr_t)imgp->argv;
+		tf->tf_x[2] = (uintptr_t)imgp->envv;
+		tf->tf_x[3] = (uintptr_t)((uintptr_t *)imgp->envv +
+		    imgp->args->envc + 1);
+	}
+}
+
+/*
+ * No Darwin signal delivery yet: a caught signal ends the process (default
+ * actions still work). Entered with the proc lock and ps_mtx held.
+ */
+static void
+darwin_sendsig(sig_t catcher __unused, ksiginfo_t *ksi, sigset_t *mask __unused)
+{
+	struct thread *td = curthread;
+	struct proc *p = td->td_proc;
+
+	PROC_LOCK_ASSERT(p, MA_OWNED);
+	mtx_assert(&p->p_sigacts->ps_mtx, MA_OWNED);
+	printf("darwin: pid %d (%s): signal %d has a handler; handlers are "
+	    "not supported yet\n", p->p_pid, p->p_comm, ksi->ksi_signo);
+	mtx_unlock(&p->p_sigacts->ps_mtx);
+	sigexit(td, ksi->ksi_signo);
+}
+
+struct sysentvec darwin_sysvec = {
+	.sv_size	= DARWIN_SYS_SIZE,
+	.sv_table	= darwin_sysent,
+	.sv_fixup	= darwin_fixup,
+	.sv_sendsig	= darwin_sendsig,
+	.sv_name	= "Darwin Mach-O64",
+	.sv_minsigstksz	= MINSIGSTKSZ,
+	.sv_minuser	= DARWIN_MINUSER,
+	.sv_maxuser	= VM_MAXUSER_ADDRESS,
+	.sv_usrstack	= USRSTACK,
+	.sv_psstrings	= PS_STRINGS,
+	.sv_psstringssz	= sizeof(struct ps_strings),
+	.sv_stackprot	= VM_PROT_READ | VM_PROT_WRITE,
+	.sv_copyout_strings = darwin_copyout_strings,
+	.sv_setregs	= darwin_exec_setregs,
+	.sv_flags	= SV_ABI_UNDEF | SV_LP64,
+	.sv_set_syscall_retval = darwin_set_syscall_retval,
+	.sv_fetch_syscall_args = darwin_fetch_syscall_args,
+	.sv_syscallnames = darwin_syscallnames,
+};
+
+/* BSD calls whose FreeBSD implementation already has Darwin's ABI. */
+static const struct {
+	int		darwin;
+	int		freebsd;
+	const char	*name;
+} darwin_same_abi[] = {
+	{ 1,	SYS_exit,	"exit" },
+	{ 3,	SYS_read,	"read" },
+	{ 4,	SYS_write,	"write" },
+	{ 6,	SYS_close,	"close" },
+	{ 20,	SYS_getpid,	"getpid" },
+	{ 24,	SYS_getuid,	"getuid" },
+	{ 25,	SYS_geteuid,	"geteuid" },
+	{ 39,	SYS_getppid,	"getppid" },
+	{ 43,	SYS_getegid,	"getegid" },
+	{ 47,	SYS_getgid,	"getgid" },
+};
+
+/* Mach traps: xnu's number, and the name COMPAT_MACH registers it under. */
+static const struct {
+	int		trap;
+	const char	*mach;		/* mach.syscall.<mach> */
+	const char	*name;		/* xnu's name */
+} darwin_mach_traps[] = {
+	{ 16,	"mach_port_allocate",	"_kernelrpc_mach_port_allocate_trap" },
+	{ 18,	"mach_port_deallocate",	"_kernelrpc_mach_port_deallocate_trap" },
+	{ 19,	"mach_port_mod_refs",	"_kernelrpc_mach_port_mod_refs_trap" },
+	{ 20,	"mach_port_move_member", "_kernelrpc_mach_port_move_member_trap" },
+	{ 21,	"mach_port_insert_right", "_kernelrpc_mach_port_insert_right_trap" },
+	{ 26,	"mach_reply_port",	"mach_reply_port" },
+	{ 27,	"thread_self_trap",	"thread_self_trap" },
+	{ 28,	"task_self_trap",	"task_self_trap" },
+	{ 29,	"host_self_trap",	"host_self_trap" },
+	{ 31,	"mach_msg_trap",	"mach_msg_trap" },
+	{ 44,	"task_name_for_pid",	"task_name_for_pid" },
+	{ 45,	"task_for_pid",		"task_for_pid" },
+	{ 51,	"macx_triggers",	"macx_triggers" },
+	{ 77,	"mach_port_request_notification",
+	    "_kernelrpc_mach_port_request_notification_trap" },
+};
+
+static int
+darwin_mach_slot(const char *mach)
+{
+	char oid[64];
+	size_t len = sizeof(int);
+	int slot, error;
+
+	snprintf(oid, sizeof(oid), "mach.syscall.%s", mach);
+	error = kernel_sysctlbyname(curthread, oid, &slot, &len, NULL, 0,
+	    NULL, 0);
+	return (error == 0 ? slot : -1);
+}
+
+int
+darwin_sysvec_init(void)
+{
+	int i, slot, nmach;
+
+	for (i = 0; i < DARWIN_SYS_SIZE; i++) {
+		darwin_sysent[i] = darwin_nosys_sysent;
+		darwin_syscallnames[i] = "#unimplemented";
+	}
+	darwin_syscallnames[0] = "syscall";
+	for (i = 0; i < nitems(darwin_same_abi); i++) {
+		darwin_sysent[darwin_same_abi[i].darwin] =
+		    sysent[darwin_same_abi[i].freebsd];
+		darwin_sysent[darwin_same_abi[i].darwin].sy_thrcnt =
+		    SY_THR_STATIC;
+		darwin_syscallnames[darwin_same_abi[i].darwin] =
+		    darwin_same_abi[i].name;
+	}
+	nmach = 0;
+	for (i = 0; i < nitems(darwin_mach_traps); i++) {
+		slot = darwin_mach_slot(darwin_mach_traps[i].mach);
+		if (slot <= 0 || slot >= SYS_MAXSYSCALL)
+			continue;
+		darwin_sysent[DARWIN_MACH_BASE + darwin_mach_traps[i].trap] =
+		    sysent[slot];
+		/* COMPAT_MACH is built in, so its entries can't go away. */
+		darwin_sysent[DARWIN_MACH_BASE + darwin_mach_traps[i].trap].
+		    sy_thrcnt = SY_THR_STATIC;
+		darwin_syscallnames[DARWIN_MACH_BASE +
+		    darwin_mach_traps[i].trap] = darwin_mach_traps[i].name;
+		nmach++;
+	}
+	if (nmach == 0)
+		printf("darwin: no Mach traps (kernel without options "
+		    "COMPAT_MACH?)\n");
+	else if (bootverbose || darwin_debug)
+		printf("darwin: %d BSD syscalls, %d Mach traps\n",
+		    (int)nitems(darwin_same_abi), nmach);
+	return (0);
+}
+
+void
+darwin_sysvec_fini(void)
+{
+}
