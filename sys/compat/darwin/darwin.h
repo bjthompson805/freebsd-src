@@ -67,14 +67,47 @@ int	darwin_bsdthread_ctl(struct thread *, void *);
 int	darwin_sigaction(struct thread *, void *);
 int	darwin_semwait_signal(struct thread *, void *);
 
+bool	darwin_sig_tramp(struct proc *p, uint64_t *trampp, uint64_t *tokenp);
+int	darwin_bsdthread_create(struct thread *, void *);
+int	darwin_bsdthread_terminate(struct thread *, void *);
+int	darwin_pthread_kill(struct thread *, void *);
+int	darwin_disable_threadsignal(struct thread *, void *);
+void	darwin_cancel_init(void);
+bool	darwin_syscall_canceled(struct thread *td, u_int code);
+int	darwin_pthread_markcancel(struct thread *, void *);
+int	darwin_pthread_canceled(struct thread *, void *);
+
+/* darwin_signal.c */
+struct ksiginfo;
+struct __sigset;
+void	darwin_sendsig(void (*catcher)(int), struct ksiginfo *ksi,
+	    struct __sigset *mask);
+int	darwin_sigreturn(struct thread *, void *);
+
+/* darwin_ulock.c */
+void	darwin_ulock_init(void);
+void	darwin_ulock_fini(void);
+int	darwin_ulock_wait(struct thread *, void *);
+int	darwin_ulock_wait2(struct thread *, void *);
+int	darwin_ulock_wake(struct thread *, void *);
+
 /*
- * From mach.ko (compat/mach/mach_semaphore.c), which darwin.ko depends on.
- * The flags must match its SEMA_WAIT_*.
+ * From mach.ko (compat/mach/mach_semaphore.c, mach_darwin.c), which
+ * darwin.ko depends on; darwin.ko includes no Mach headers, so a port
+ * name is spelled out here (sys/mach/port.h). The flags must match
+ * mach_semaphore.c's SEMA_WAIT_*.
  */
+typedef uint32_t mach_port_name_t;
+#define	MACH_PORT_NAME_NULL	0
 #define	DARWIN_SEMA_WAIT_SIGNAL	0x1
 #define	DARWIN_SEMA_WAIT_TIMED	0x2
 int	semaphore_wait_names(uint32_t wait_name, uint32_t signal_name,
 	    int flags, unsigned int sec, int nsec);
+int	semaphore_signal_internal_trap(mach_port_name_t name);
+int	mach_darwin_thread_port(struct thread *td, mach_port_name_t *namep);
+int	mach_darwin_port_to_thread(mach_port_name_t name, pid_t *pidp,
+	    lwpid_t *tidp);
+int	mach_darwin_port_deallocate(mach_port_name_t name);
 int	sys_semaphore_signal_trap(struct thread *, void *);
 int	sys_semaphore_signal_all_trap(struct thread *, void *);
 int	sys_semaphore_signal_thread_trap(struct thread *, void *);

@@ -217,20 +217,21 @@ typedef mach_port_t			*mach_port_array_t;
  */
 
 /*
- * nextbsd-kernel#151: generation in the HIGH byte, index in the low 24
- * bits -- the reverse of Apple's (index << 8 | gen). It was chosen while
- * the index was also the file descriptor backing the name, which Apple's
- * layout could not be. Names are no longer fds (#152), but published
- * libmach (nextbsd-userland#131) decodes exactly this layout, so it stays
- * for good. The generation half
- * occupies the same bits as IE_BITS_GEN_MASK, so a name's generation and
- * its entry's ie_bits generation compare directly.
+ * m5: Apple's layout, index << 8 | generation (xnu osfmk/mach/port.h),
+ * with the generation's low two bits always set in kernel-made names
+ * (IE_BITS_GEN_FIRST). Darwin userland depends on both: os_unfair_lock and
+ * libdispatch keep flags in a thread port name's low two bits, and xnu's
+ * ulock rebuilds the name as value | 3 (bsd/sys/ulock.h). NextBSD
+ * (nextbsd-kernel#151) had the generation in the high byte and the index
+ * in the low 24 bits, which its own libmach decoded; that libmach is not
+ * used here. In ie_bits the generation stays in the high byte
+ * (IE_BITS_GEN_MASK), as in xnu: MACH_PORT_GEN() moves it there.
  */
-#define	MACH_PORT_INDEX_MASK		0x00ffffffU
-#define	MACH_PORT_INDEX(name)		((name) & MACH_PORT_INDEX_MASK)
-#define	MACH_PORT_GEN(name)		((name) & 0xff000000U)
+#define	MACH_PORT_INDEX_MASK		0x00ffffffU	/* largest index */
+#define	MACH_PORT_INDEX(name)		((name) >> 8)
+#define	MACH_PORT_GEN(name)		(((name) & 0xffU) << 24)
 #define	MACH_PORT_MAKE(index, gen)	\
-		(((index) & MACH_PORT_INDEX_MASK) | ((gen) & 0xff000000U))
+		((((index) & MACH_PORT_INDEX_MASK) << 8) | ((gen) >> 24))
 #define MACH_PORT_MAKEB(index, bits)    \
                 MACH_PORT_MAKE(index, IE_BITS_GEN(bits))
 

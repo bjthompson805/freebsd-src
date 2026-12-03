@@ -12,7 +12,8 @@ SRCS=	clock_server.c compat_stubs.c host_priv_server.c iokit_kextd.c \
 	ipc_right.c ipc_space.c ipc_table.c ipc_thread.c mach_debug.c \
 	mach_msg.c mach_port.c \
 	ipc_host.c ipc_tt.c task.c thread_pool.c \
-	mach_busystate.c mach_clock.c mach_convert.c mach_host_priv.c \
+	mach_busystate.c mach_clock.c mach_convert.c mach_darwin.c \
+	mach_host_priv.c \
 	mach_host_server.c mach_host.c mach_misc.c mach_module.c \
 	mach_port_server.c mach_processor.c mach_semaphore.c mach_stats.c \
 	mach_swap_triggers.c mach_syscall_wire.c mach_task.c mach_test.c \
@@ -26,7 +27,9 @@ CFLAGS+=	-DCOMPAT_MACH -DMACH_INTERNAL= -DAUDIT -I${SRCTOP}/sys/apple \
 WERROR=
 
 # What darwin.ko calls directly (compat/darwin/darwin.h).
-EXPORT_SYMS=	semaphore_wait_names \
+EXPORT_SYMS=	mach_darwin_thread_port mach_darwin_port_to_thread \
+		mach_darwin_port_deallocate semaphore_signal_internal_trap \
+		semaphore_wait_names \
 		sys_semaphore_signal_trap sys_semaphore_signal_all_trap \
 		sys_semaphore_signal_thread_trap sys_semaphore_wait_trap \
 		sys_semaphore_wait_signal_trap sys_semaphore_timedwait_trap \

@@ -605,6 +605,29 @@ sema_signal_trap(struct thread *td, mach_port_name_t name, int options)
 	return (0);
 }
 
+/*
+ * xnu's semaphore_signal_internal_trap(): signal by name, as
+ * _bsdthread_terminate does for a joiner's semaphore (darwin.ko).
+ */
+kern_return_t semaphore_signal_internal_trap(mach_port_name_t name);
+
+kern_return_t
+semaphore_signal_internal_trap(mach_port_name_t name)
+{
+	semaphore_t s;
+	kern_return_t kr;
+
+	kr = port_name_to_semaphore(name, &s);
+	if (kr == KERN_SUCCESS) {
+		kr = semaphore_signal_internal(s, NULL,
+		    SEMAPHORE_SIGNAL_PREPOST);
+		semaphore_dereference(s);
+		if (kr == KERN_NOT_WAITING)
+			kr = KERN_SUCCESS;
+	}
+	return (kr);
+}
+
 int
 sys_semaphore_signal_trap(struct thread *td,
     struct semaphore_signal_trap_args *uap)

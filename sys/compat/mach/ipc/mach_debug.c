@@ -129,8 +129,8 @@ CTASSERT(sizeof(ipc_info_space_basic_t) == 6 * sizeof(natural_t));
 CTASSERT(sizeof(ipc_info_name_t) == 7 * sizeof(natural_t));
 CTASSERT(sizeof(ipc_info_tree_name_t) == 9 * sizeof(natural_t));
 CTASSERT(sizeof(natural_t) == 4);
-/* gen-high name layout (#151): the generation is the top byte */
-CTASSERT(MACH_PORT_NGEN(MACH_PORT_NAME_DEAD) == 0xff000000U);
+/* Apple's name layout (m5, port.h): the generation is the low byte */
+CTASSERT(MACH_PORT_NGEN(MACH_PORT_NAME_DEAD) == 0xffU);
 
 /*
  * iin_object is a natural_t, so it cannot carry a 64-bit pointer, and a

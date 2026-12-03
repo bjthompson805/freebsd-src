@@ -579,10 +579,9 @@ ipc_entry_publish(
 	entry->ie_space = space;
 
 	if (pick_gen) {
-		/* Kernel-assigned: never gen 0, never past GEN_MAX. */
-		if (IE_BITS_GEN(slot->ies_gen) == 0 ||
-		    IE_BITS_GEN(slot->ies_gen) > IE_BITS_GEN_MAX)
-			slot->ies_gen = IE_BITS_GEN_ONE;
+		/* Kernel-assigned: the low two generation bits set (m5). */
+		if (!IE_BITS_GEN_VALID(slot->ies_gen))
+			slot->ies_gen = IE_BITS_GEN_FIRST;
 		*namep = MACH_PORT_MAKE(idx, slot->ies_gen);
 	} else
 		slot->ies_gen = MACH_PORT_GEN(*namep);
@@ -592,9 +591,8 @@ ipc_entry_publish(
 	/*
 	 * The same generation in the name and in ie_bits, on both the get
 	 * and the alloc_name path. #160 and #163 left ie_bits at gen 0 while
-	 * the name carried one. MACH_PORT_GEN() and IE_BITS_GEN_MASK are the
-	 * same bits in the same positions (gen-high layout), so the name's
-	 * generation half is the ie_bits value.
+	 * the name carried one. MACH_PORT_GEN() moves the name's generation
+	 * byte to IE_BITS_GEN_MASK's position, so it is the ie_bits value.
 	 */
 	entry->ie_name = *namep;
 	entry->ie_bits = IE_BITS_GEN(MACH_PORT_GEN(*namep));
@@ -654,7 +652,8 @@ ipc_entry_get(
 			break;
 	}
 
-	name = idx;	/* the index; publish adds the slot's generation */
+	/* the index, generation 0; publish puts in the slot's generation */
+	name = MACH_PORT_MAKE(idx, 0);
 	ipc_entry_publish(space, &name, TRUE, free_entry);
 	is_write_unlock(space);
 	*namep = name;

@@ -560,8 +560,10 @@ darwin_modevent(module_t mod __unused, int type, void *data __unused)
 		error = darwin_sysvec_init();
 		if (error == 0)
 			error = darwin_commpage_init();
-		if (error == 0)
+		if (error == 0) {
 			darwin_pthread_init();
+			darwin_ulock_init();
+		}
 		if (error == 0)
 			error = exec_register(&macho_execsw);
 		if (error == 0)
@@ -572,6 +574,7 @@ darwin_modevent(module_t mod __unused, int type, void *data __unused)
 			return (EBUSY);
 		error = exec_unregister(&macho_execsw);
 		if (error == 0) {
+			darwin_ulock_fini();
 			darwin_pthread_fini();
 			darwin_commpage_fini();
 			darwin_sysvec_fini();

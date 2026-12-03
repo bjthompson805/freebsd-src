@@ -116,6 +116,20 @@ static struct sysent darwin_nosys_sysent = {
 	.sy_thrcnt = SY_THR_STATIC,
 };
 
+/* A cancellation point reached with a cancel pending (darwin_pthread.c). */
+static int
+darwin_canceled(struct thread *td __unused, void *args __unused)
+{
+
+	return (EINTR);
+}
+
+static struct sysent darwin_canceled_sysent = {
+	.sy_narg = 0,
+	.sy_call = darwin_canceled,
+	.sy_thrcnt = SY_THR_STATIC,
+};
+
 static int
 darwin_fetch_syscall_args(struct thread *td)
 {
@@ -135,6 +149,8 @@ darwin_fetch_syscall_args(struct thread *td)
 	} else if (num > 0 && num < DARWIN_SYS_MAXSYSCALL) {
 		sa->code = num;
 		sa->callp = &darwin_sysent[num];
+		if (__predict_false(darwin_syscall_canceled(td, sa->code)))
+			sa->callp = &darwin_canceled_sysent;
 	} else if (num < 0 && -num < DARWIN_MACH_MAXTRAP && first == 0) {
 		sa->code = DARWIN_MACH_BASE - num;
 		sa->callp = &darwin_sysent[sa->code];
@@ -387,24 +403,6 @@ darwin_mach_timebase_info(struct thread *td, void *argp)
 	return (0);
 }
 
-/*
- * No Darwin signal delivery yet: a caught signal ends the process (default
- * actions still work). Entered with the proc lock and ps_mtx held.
- */
-static void
-darwin_sendsig(sig_t catcher __unused, ksiginfo_t *ksi, sigset_t *mask __unused)
-{
-	struct thread *td = curthread;
-	struct proc *p = td->td_proc;
-
-	PROC_LOCK_ASSERT(p, MA_OWNED);
-	mtx_assert(&p->p_sigacts->ps_mtx, MA_OWNED);
-	printf("darwin: pid %d (%s): signal %d has a handler; handlers are "
-	    "not supported yet\n", p->p_pid, p->p_comm, ksi->ksi_signo);
-	mtx_unlock(&p->p_sigacts->ps_mtx);
-	sigexit(td, ksi->ksi_signo);
-}
-
 struct sysentvec darwin_sysvec = {
 	.sv_size	= DARWIN_SYS_SIZE,
 	.sv_table	= darwin_sysent,
@@ -566,6 +564,21 @@ darwin_sysvec_init(void)
 	    "bsdthread_register");
 	darwin_sysent_set(478, darwin_bsdthread_ctl, 4, "bsdthread_ctl");
 	darwin_sysent_set(46, darwin_sigaction, 3, "sigaction");
+	darwin_sysent_set(184, darwin_sigreturn, 3, "sigreturn");
+	darwin_sysent_set(360, darwin_bsdthread_create, 5, "bsdthread_create");
+	darwin_sysent_set(361, darwin_bsdthread_terminate, 4,
+	    "bsdthread_terminate");
+	darwin_sysent_set(328, darwin_pthread_kill, 2, "__pthread_kill");
+	darwin_sysent_set(331, darwin_disable_threadsignal, 1,
+	    "__disable_threadsignal");
+	darwin_sysent_set(332, darwin_pthread_markcancel, 1,
+	    "__pthread_markcancel");
+	darwin_sysent_set(333, darwin_pthread_canceled, 1, "__pthread_canceled");
+	darwin_cancel_init();
+	/* darwin_ulock.c */
+	darwin_sysent_set(515, darwin_ulock_wait, 4, "ulock_wait");
+	darwin_sysent_set(516, darwin_ulock_wake, 3, "ulock_wake");
+	darwin_sysent_set(544, darwin_ulock_wait2, 5, "ulock_wait2");
 	/* per-thread mask: FreeBSD's sigprocmask is per thread already */
 	darwin_sysent_set(329, darwin_sigprocmask, 3, "__pthread_sigmask");
 	darwin_sysent_set(DARWIN_MACH_BASE + 10, darwin_mach_vm_allocate, 4,

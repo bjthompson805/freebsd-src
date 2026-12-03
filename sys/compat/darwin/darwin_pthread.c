@@ -17,9 +17,15 @@
 #include <sys/mutex.h>
 #include <sys/proc.h>
 #include <sys/queue.h>
+#include <sys/mman.h>
 #include <sys/signalvar.h>
+#include <sys/sleepqueue.h>
 #include <sys/smp.h>
 #include <sys/syscallsubr.h>
+#include <sys/umtxvar.h>
+
+#include <machine/frame.h>
+#include <machine/pcb.h>
 
 #include <vm/vm.h>
 #include <vm/vm_param.h>
@@ -42,7 +48,25 @@ struct darwin_pdata {
 	uint32_t	return_to_kernel_offset;
 	uint32_t	mach_thread_self_offset;
 	uint64_t	sigtramp;	/* sa_tramp of the last sigaction */
+	uint64_t	sigreturn_token; /* xnu's ps_sigreturn_token */
+	lwpid_t		main_tid;	/* the thread that registered */
+	/* threads with any of xnu's uthread flags below set */
+	LIST_HEAD(, darwin_tdata) tdata;
 };
+
+/* Per-thread state xnu keeps in uu_flag (bsd/sys/user.h). */
+struct darwin_tdata {
+	LIST_ENTRY(darwin_tdata) link;
+	lwpid_t		tid;
+	int		flags;
+#define	D_UT_CANCEL		0x01	/* cancel requested (markcancel) */
+#define	D_UT_CANCELED		0x02	/* cancel acted on */
+#define	D_UT_CANCELDISABLE	0x04
+#define	D_UT_NO_SIGMASK		0x08	/* no signals (exiting thread) */
+};
+
+/* Threads with a cancel pending, system wide: 0 keeps syscalls fast. */
+static u_int darwin_cancel_pending;
 
 #define	DARWIN_PHASH	64
 static LIST_HEAD(, darwin_pdata) darwin_phash[DARWIN_PHASH];
@@ -70,6 +94,8 @@ darwin_pdata_get(struct proc *p)
 	struct darwin_pdata *pd, *npd;
 
 	npd = malloc(sizeof(*npd), M_DARWIN_PROC, M_WAITOK | M_ZERO);
+	/* xnu: a random token per image (execsigs()), kept across fork */
+	arc4random_buf(&npd->sigreturn_token, sizeof(npd->sigreturn_token));
 	mtx_lock(&darwin_pmtx);
 	if ((pd = darwin_pdata_find(p)) == NULL) {
 		pd = npd;
@@ -83,6 +109,22 @@ darwin_pdata_get(struct proc *p)
 }
 
 static void
+darwin_pdata_free(struct darwin_pdata *pd)
+{
+	struct darwin_tdata *tdd;
+
+	if (pd == NULL)
+		return;
+	while ((tdd = LIST_FIRST(&pd->tdata)) != NULL) {
+		LIST_REMOVE(tdd, link);
+		if (tdd->flags & D_UT_CANCEL)
+			atomic_subtract_int(&darwin_cancel_pending, 1);
+		free(tdd, M_DARWIN_PROC);
+	}
+	free(pd, M_DARWIN_PROC);
+}
+
+static void
 darwin_pdata_drop(struct proc *p)
 {
 	struct darwin_pdata *pd;
@@ -91,7 +133,7 @@ darwin_pdata_drop(struct proc *p)
 	if ((pd = darwin_pdata_find(p)) != NULL)
 		LIST_REMOVE(pd, link);
 	mtx_unlock(&darwin_pmtx);
-	free(pd, M_DARWIN_PROC);
+	darwin_pdata_free(pd);
 }
 
 /* exec: a new image registers again (sv_onexec_old calls this). */
@@ -124,6 +166,10 @@ darwin_pdata_fork(void *arg __unused, struct proc *p1, struct proc *p2,
 	if ((pd = darwin_pdata_find(p1)) != NULL) {
 		*npd = *pd;
 		npd->p = p2;
+		/* the forking thread is the child's only, main thread */
+		LIST_INIT(&npd->tdata);
+		npd->main_tid = FIRST_THREAD_IN_PROC(p2) != NULL ?
+		    FIRST_THREAD_IN_PROC(p2)->td_tid : 0;
 		LIST_INSERT_HEAD(PHASH(p2), npd, link);
 		npd = NULL;
 	}
@@ -157,7 +203,7 @@ darwin_pthread_fini(void)
 	for (i = 0; i < DARWIN_PHASH; i++)
 		while ((pd = LIST_FIRST(&darwin_phash[i])) != NULL) {
 			LIST_REMOVE(pd, link);
-			free(pd, M_DARWIN_PROC);
+			darwin_pdata_free(pd);
 		}
 }
 
@@ -229,6 +275,7 @@ darwin_bsdthread_register(struct thread *td, void *argp)
 	pd->wqthread = (uint64_t)a[1];
 	pd->pthsize = pthsize;
 	pd->registered = true;
+	pd->main_tid = td->td_tid;	/* xnu: THREAD_TAG_MAINTHREAD */
 	if ((uint32_t)pthsize >= sizeof(uint64_t) &&
 	    data.tsd_offset <= (uint32_t)pthsize - sizeof(uint64_t)) {
 		max_tsd_offset = (uint32_t)pthsize - data.tsd_offset -
@@ -435,4 +482,432 @@ darwin_semwait_signal(struct thread *td, void *argp)
 	default:
 		return (EINVAL);
 	}
+}
+
+/*
+ * The signal trampoline libSystem registered with sigaction (sa_tramp) and
+ * the process's sigreturn token, for darwin_signal.c.  false if the process
+ * never registered a trampoline.
+ */
+bool
+darwin_sig_tramp(struct proc *p, uint64_t *trampp, uint64_t *tokenp)
+{
+	struct darwin_pdata *pd;
+	bool r = false;
+
+	mtx_lock(&darwin_pmtx);
+	if ((pd = darwin_pdata_find(p)) != NULL && pd->sigtramp != 0) {
+		*trampp = pd->sigtramp;
+		*tokenp = pd->sigreturn_token;
+		r = true;
+	}
+	mtx_unlock(&darwin_pmtx);
+	return (r);
+}
+
+/* ---- threads: libpthread/kern/kern_support.c, bsd/kern/kern_sig.c ---- */
+
+/* libpthread/kern/kern_support.c */
+#define	PTHREAD_START_CUSTOM		0x01000000
+#define	PTHREAD_START_SETSCHED		0x02000000
+#define	PTHREAD_START_QOSCLASS		0x08000000
+#define	PTHREAD_START_TSD_BASE_SET	0x10000000
+#define	PTHREAD_START_SUSPENDED		0x20000000
+
+#define	DARWIN_NSIG			32	/* bsd/sys/signal.h */
+
+struct darwin_thread_start {
+	uint64_t	threadstart;
+	uint64_t	func, funcarg, stack, pthread;
+	uint32_t	flags;
+	uint32_t	tsd_offset;
+	uint32_t	mach_thread_self_offset;
+	mach_port_name_t port;		/* out */
+};
+
+/*
+ * thread_create() callback, in the creator's context before the new thread
+ * runs: its thread port in the task's space, then the registers xnu's
+ * _bsdthread_create gives it (arm64: pc = the registered thread_start,
+ * x0 = pthread, x1 = thread port, x2 = function, x3 = argument,
+ * x4 = stack, x5 = flags, sp = stack) and its TSD base in TPIDRRO_EL0.
+ */
+static int
+darwin_thread_init(struct thread *newtd, void *thunk)
+{
+	struct darwin_thread_start *ts = thunk;
+	struct trapframe *tf = newtd->td_frame;
+	uint64_t port64;
+	int error;
+
+	if ((error = mach_darwin_thread_port(newtd, &ts->port)) != 0)
+		return (error);
+	if (ts->tsd_offset != 0) {
+		newtd->td_pcb->pcb_tpidrro_el0 = ts->pthread + ts->tsd_offset;
+		ts->flags |= PTHREAD_START_TSD_BASE_SET;
+	}
+	/* "so that libpthread can observe the kernel supports this flag" */
+	ts->flags &= ~PTHREAD_START_SUSPENDED;
+
+	memset(tf->tf_x, 0, sizeof(tf->tf_x));
+	tf->tf_elr = ts->threadstart;
+	tf->tf_sp = ts->stack;
+	tf->tf_lr = 0;
+	tf->tf_x[0] = ts->pthread;
+	tf->tf_x[1] = ts->port;
+	tf->tf_x[2] = ts->func;
+	tf->tf_x[3] = ts->funcarg;
+	tf->tf_x[4] = ts->stack;
+	tf->tf_x[5] = ts->flags;
+
+	if (ts->mach_thread_self_offset != 0 && ts->tsd_offset != 0) {
+		port64 = ts->port;
+		error = copyout(&port64, (void *)(uintptr_t)(ts->pthread +
+		    ts->tsd_offset + ts->mach_thread_self_offset),
+		    sizeof(port64));
+	}
+	if (error != 0) {
+		(void)mach_darwin_port_deallocate(ts->port);
+		ts->port = MACH_PORT_NAME_NULL;
+	}
+	return (error);
+}
+
+/*
+ * bsdthread_create(func, func_arg, stack, pthread, flags) (360): as
+ * _bsdthread_create.  Only PTHREAD_START_CUSTOM (the caller's own stack)
+ * exists in current libpthread, and only it is accepted, as in xnu.
+ * Scheduling and QoS flags are accepted and have no effect here, and
+ * PTHREAD_START_SUSPENDED isn't supported (ENOTSUP).
+ */
+int
+darwin_bsdthread_create(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct darwin_thread_start ts;
+	struct darwin_pdata *pd;
+	int error;
+
+	memset(&ts, 0, sizeof(ts));
+	mtx_lock(&darwin_pmtx);
+	pd = darwin_pdata_find(td->td_proc);
+	if (pd == NULL || !pd->registered) {
+		mtx_unlock(&darwin_pmtx);
+		return (EINVAL);
+	}
+	ts.threadstart = pd->threadstart;
+	ts.tsd_offset = pd->tsd_offset;
+	ts.mach_thread_self_offset = pd->mach_thread_self_offset;
+	mtx_unlock(&darwin_pmtx);
+
+	ts.func = (uint64_t)a[0];
+	ts.funcarg = (uint64_t)a[1];
+	ts.stack = (uint64_t)a[2];
+	ts.pthread = (uint64_t)a[3];
+	ts.flags = (uint32_t)a[4];
+	if ((ts.flags & PTHREAD_START_CUSTOM) == 0)
+		return (EINVAL);
+	if (ts.flags & PTHREAD_START_SUSPENDED) {
+		DARWIN_DPRINTF("pid %d: bsdthread_create: suspended start "
+		    "not supported\n", td->td_proc->p_pid);
+		return (ENOTSUP);
+	}
+	error = thread_create(td, NULL, darwin_thread_init, &ts);
+	if (error != 0)
+		return (error);
+	td->td_retval[0] = ts.pthread;
+	return (0);
+}
+
+static struct darwin_tdata *
+darwin_tdata_find(struct darwin_pdata *pd, lwpid_t tid)
+{
+	struct darwin_tdata *tdd;
+
+	mtx_assert(&darwin_pmtx, MA_OWNED);
+	LIST_FOREACH(tdd, &pd->tdata, link)
+		if (tdd->tid == tid)
+			return (tdd);
+	return (NULL);
+}
+
+/*
+ * The thread's flags record, made if needed; returned with darwin_pmtx
+ * held, and pd set to its process's entry.
+ */
+static struct darwin_tdata *
+darwin_tdata_get(struct proc *p, lwpid_t tid, struct darwin_pdata **pdp)
+{
+	struct darwin_tdata *tdd, *ntdd;
+	struct darwin_pdata *pd;
+
+	ntdd = malloc(sizeof(*ntdd), M_DARWIN_PROC, M_WAITOK | M_ZERO);
+	ntdd->tid = tid;
+	pd = darwin_pdata_get(p);
+	if ((tdd = darwin_tdata_find(pd, tid)) == NULL) {
+		tdd = ntdd;
+		ntdd = NULL;
+		LIST_INSERT_HEAD(&pd->tdata, tdd, link);
+	}
+	free(ntdd, M_DARWIN_PROC);		/* doesn't sleep */
+	*pdp = pd;
+	return (tdd);
+}
+
+static void
+darwin_tdata_drop(struct darwin_pdata *pd, lwpid_t tid)
+{
+	struct darwin_tdata *tdd;
+
+	mtx_assert(&darwin_pmtx, MA_OWNED);
+	if ((tdd = darwin_tdata_find(pd, tid)) == NULL)
+		return;
+	LIST_REMOVE(tdd, link);
+	if (tdd->flags & D_UT_CANCEL)
+		atomic_subtract_int(&darwin_cancel_pending, 1);
+	free(tdd, M_DARWIN_PROC);
+}
+
+static int
+darwin_tdata_flags(struct proc *p, lwpid_t tid)
+{
+	struct darwin_pdata *pd;
+	struct darwin_tdata *tdd;
+	int flags = 0;
+
+	mtx_lock(&darwin_pmtx);
+	if ((pd = darwin_pdata_find(p)) != NULL &&
+	    (tdd = darwin_tdata_find(pd, tid)) != NULL)
+		flags = tdd->flags;
+	mtx_unlock(&darwin_pmtx);
+	return (flags);
+}
+
+/*
+ * bsdthread_terminate(stackaddr, freesize, port, sem) (361): as
+ * _bsdthread_terminate.  The stack goes (the main thread's is made
+ * reusable and inaccessible instead), sem is signalled, port released,
+ * and the thread ends.  If it is the last one the process exits (0).
+ */
+int
+darwin_bsdthread_terminate(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct proc *p = td->td_proc;
+	struct darwin_pdata *pd;
+	uintptr_t addr = (uintptr_t)a[0];
+	size_t size = (size_t)a[1];
+	mach_port_name_t port = (mach_port_name_t)a[2];
+	mach_port_name_t sem = (mach_port_name_t)a[3];
+	bool main_thread = false;
+
+	mtx_lock(&darwin_pmtx);
+	if ((pd = darwin_pdata_find(p)) != NULL) {
+		main_thread = (pd->main_tid == td->td_tid);
+		darwin_tdata_drop(pd, td->td_tid);
+	}
+	mtx_unlock(&darwin_pmtx);
+
+	if (size != 0 && addr != 0) {
+		if (main_thread) {
+			/* xnu: VM_BEHAVIOR_REUSABLE, then VM_PROT_NONE */
+			size = trunc_page(size - 1);
+			if (kern_madvise(td, addr, size, MADV_FREE) == 0)
+				(void)kern_mprotect(td, addr, size,
+				    VM_PROT_NONE, 0);
+		} else
+			(void)kern_munmap(td, addr, size);
+	}
+	if (sem != MACH_PORT_NAME_NULL)
+		(void)semaphore_signal_internal_trap(sem);
+	if (port != MACH_PORT_NAME_NULL)
+		(void)mach_darwin_port_deallocate(port);
+
+	umtx_thread_exit(td);
+	if (kern_thr_exit(td) == 0)
+		exit1(td, 0, 0);	/* the last thread */
+	/* NOTREACHED */
+	return (0);
+}
+
+/*
+ * __pthread_kill(thread_port, sig) (328), as xnu's: ESRCH if the port
+ * isn't a thread's, or the thread disabled its signals; EINVAL for a
+ * signal >= NSIG; sig 0 only checks.  The signal goes to that thread.
+ */
+int
+darwin_pthread_kill(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	int sig = (int)a[1], error;
+	struct thread *ttd;
+	ksiginfo_t ksi;
+	lwpid_t tid;
+	pid_t pid;
+
+	if (mach_darwin_port_to_thread((mach_port_name_t)a[0], &pid,
+	    &tid) != 0)
+		return (ESRCH);
+	if ((u_int)sig >= DARWIN_NSIG)
+		return (EINVAL);
+	if ((ttd = tdfind(tid, pid)) == NULL)
+		return (ESRCH);
+	/* proc locked */
+	if (darwin_tdata_flags(ttd->td_proc, tid) & D_UT_NO_SIGMASK) {
+		PROC_UNLOCK(ttd->td_proc);
+		return (ESRCH);
+	}
+	error = p_cansignal(td, ttd->td_proc, sig);
+	if (error == 0 && sig != 0) {
+		ksiginfo_init(&ksi);
+		ksi.ksi_signo = sig;
+		ksi.ksi_code = SI_LWP;
+		ksi.ksi_pid = td->td_proc->p_pid;
+		ksi.ksi_uid = td->td_ucred->cr_ruid;
+		tdksignal(ttd, sig, &ksi);
+	}
+	PROC_UNLOCK(ttd->td_proc);
+	return (error);
+}
+
+/*
+ * __disable_threadsignal(value) (331): xnu marks the thread UT_NO_SIGMASK
+ * and UT_CANCELDISABLE (pthread_kill gets ESRCH, signals for the process
+ * go to other threads, no more cancellation).  Here the flags, and every
+ * signal blocked, which hands the process's signals to other threads.
+ */
+int
+darwin_disable_threadsignal(struct thread *td, void *argp __unused)
+{
+	struct darwin_pdata *pd;
+	struct darwin_tdata *tdd;
+	sigset_t all;
+
+	tdd = darwin_tdata_get(td->td_proc, td->td_tid, &pd);
+	tdd->flags |= D_UT_NO_SIGMASK | D_UT_CANCELDISABLE;
+	mtx_unlock(&darwin_pmtx);
+	SIGFILLSET(all);
+	(void)kern_sigprocmask(td, SIG_SETMASK, &all, NULL, 0);
+	return (0);
+}
+
+/*
+ * Pthread cancellation, as xnu's bsd/kern/kern_sig.c.  Every syscall with
+ * a _nocancel twin is a cancellation point: with a cancel pending (and not
+ * disabled) it fails with EINTR before doing anything, and libSystem's
+ * cerror() then sees the thread is canceled (__pthread_canceled(0)) and
+ * exits it.  __pthread_markcancel also interrupts the target if it is
+ * asleep in a cancellation point (xnu's thread_abort_safely()).
+ * xnu's UT_NOTCANCELPT is not kept: whether the target is at a
+ * cancellation point is read from the syscall it is in.
+ */
+static uint8_t darwin_cancel_map[DARWIN_SYS_MAXSYSCALL / 8 + 1];
+
+/* bsd/kern/syscalls.master: the calls that have a _nocancel variant */
+static const uint16_t darwin_cancel_list[] = {
+	3, 4, 5, 6, 7, 27, 28, 29, 30, 65, 92, 93, 95, 98, 111, 120, 121,
+	133, 153, 154, 173, 230, 260, 261, 271, 315, 330, 334, 370, 394,
+	463, 540, 541,
+};
+
+void
+darwin_cancel_init(void)
+{
+	u_int i;
+
+	for (i = 0; i < nitems(darwin_cancel_list); i++)
+		darwin_cancel_map[darwin_cancel_list[i] / 8] |=
+		    1 << (darwin_cancel_list[i] % 8);
+}
+
+static bool
+darwin_is_cancel_point(u_int code)
+{
+
+	return (code < DARWIN_SYS_MAXSYSCALL &&
+	    (darwin_cancel_map[code / 8] & (1 << (code % 8))) != 0);
+}
+
+/* At syscall entry: whether this call must fail with EINTR (canceled). */
+bool
+darwin_syscall_canceled(struct thread *td, u_int code)
+{
+	int flags;
+
+	if (__predict_true(atomic_load_int(&darwin_cancel_pending) == 0) ||
+	    !darwin_is_cancel_point(code))
+		return (false);
+	flags = darwin_tdata_flags(td->td_proc, td->td_tid);
+	return ((flags & (D_UT_CANCELDISABLE | D_UT_CANCEL |
+	    D_UT_CANCELED)) == D_UT_CANCEL);
+}
+
+/* __pthread_markcancel(thread_port) (332) */
+int
+darwin_pthread_markcancel(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct darwin_pdata *pd;
+	struct darwin_tdata *tdd;
+	struct thread *ttd;
+	bool interrupt = false;
+	lwpid_t tid;
+	pid_t pid;
+
+	if (mach_darwin_port_to_thread((mach_port_name_t)a[0], &pid,
+	    &tid) != 0 || pid != td->td_proc->p_pid)
+		return (ESRCH);
+	tdd = darwin_tdata_get(td->td_proc, tid, &pd);
+	if ((tdd->flags & (D_UT_CANCEL | D_UT_CANCELED)) == 0) {
+		tdd->flags |= D_UT_CANCEL | D_UT_NO_SIGMASK;
+		atomic_add_int(&darwin_cancel_pending, 1);
+		interrupt = (tdd->flags & D_UT_CANCELDISABLE) == 0;
+	}
+	mtx_unlock(&darwin_pmtx);
+	if (!interrupt || (ttd = tdfind(tid, pid)) == NULL)
+		return (0);
+	/* proc locked */
+	thread_lock(ttd);
+	/* asleep interruptibly: in the syscall td_sa names */
+	if (TD_ON_SLEEPQ(ttd) && (ttd->td_flags & TDF_SINTR) != 0 &&
+	    darwin_is_cancel_point(ttd->td_sa.code))
+		sleepq_abort(ttd, EINTR);	/* unlocks the thread */
+	else
+		thread_unlock(ttd);
+	PROC_UNLOCK(ttd->td_proc);
+	return (0);
+}
+
+/*
+ * __pthread_canceled(action) (333): 1 enables cancellation, 2 disables it,
+ * 0 acts on a pending cancel (0) or says there is none (EINVAL).
+ */
+int
+darwin_pthread_canceled(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct darwin_pdata *pd;
+	struct darwin_tdata *tdd;
+	int error = 0;
+
+	tdd = darwin_tdata_get(td->td_proc, td->td_tid, &pd);
+	switch ((int)a[0]) {
+	case 1:
+		tdd->flags &= ~D_UT_CANCELDISABLE;
+		break;
+	case 2:
+		tdd->flags |= D_UT_CANCELDISABLE;
+		break;
+	default:
+		if ((tdd->flags & (D_UT_CANCELDISABLE | D_UT_CANCEL |
+		    D_UT_CANCELED)) == D_UT_CANCEL) {
+			tdd->flags &= ~D_UT_CANCEL;
+			tdd->flags |= D_UT_CANCELED | D_UT_NO_SIGMASK;
+			atomic_subtract_int(&darwin_cancel_pending, 1);
+		} else
+			error = EINVAL;
+		break;
+	}
+	mtx_unlock(&darwin_pmtx);
+	return (error);
 }

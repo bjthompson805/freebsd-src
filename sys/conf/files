@@ -4663,6 +4663,7 @@ compat/mach/kern/thread_pool.c		optional compat_mach compile-with "${NORMAL_C} $
 compat/mach/mach_busystate.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/mach_clock.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/mach_convert.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
+compat/mach/mach_darwin.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/mach_host_priv.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/mach_host_server.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/mach_host.c			optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
