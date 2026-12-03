@@ -312,6 +312,7 @@ darwin_onexec_old(struct thread *td)
 {
 
 	pwd_altroot(td, NULL);
+	darwin_pdata_exec(td->td_proc);
 }
 
 /*
@@ -559,6 +560,14 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(521, darwin_abort_with_payload, 6,
 	    "abort_with_payload");
 	darwin_sysent_set(336, darwin_proc_info, 6, "proc_info");
+	darwin_sysent_set(202, darwin_sysctl, 6, "sysctl");
+	/* darwin_pthread.c */
+	darwin_sysent_set(366, darwin_bsdthread_register, 6,
+	    "bsdthread_register");
+	darwin_sysent_set(478, darwin_bsdthread_ctl, 4, "bsdthread_ctl");
+	darwin_sysent_set(46, darwin_sigaction, 3, "sigaction");
+	/* per-thread mask: FreeBSD's sigprocmask is per thread already */
+	darwin_sysent_set(329, darwin_sigprocmask, 3, "__pthread_sigmask");
 	darwin_sysent_set(DARWIN_MACH_BASE + 10, darwin_mach_vm_allocate, 4,
 	    "_kernelrpc_mach_vm_allocate_trap");
 	darwin_sysent_set(DARWIN_MACH_BASE + 12, darwin_mach_vm_deallocate, 3,

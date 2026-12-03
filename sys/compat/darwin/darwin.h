@@ -58,12 +58,21 @@ int	darwin_fsgetpath(struct thread *, void *);
 int	darwin_getattrlist(struct thread *, void *);
 int	darwin_mremap_encrypted(struct thread *, void *);
 
+/* darwin_pthread.c */
+void	darwin_pthread_init(void);
+void	darwin_pthread_fini(void);
+void	darwin_pdata_exec(struct proc *p);
+int	darwin_bsdthread_register(struct thread *, void *);
+int	darwin_bsdthread_ctl(struct thread *, void *);
+int	darwin_sigaction(struct thread *, void *);
+
 /* darwin_proc.c */
 const char *darwin_path_view(const char *path);
 int	darwin_sigprocmask(struct thread *, void *);
 int	darwin_abort_with_payload(struct thread *, void *);
 int	darwin_terminate_with_payload(struct thread *, void *);
 int	darwin_proc_info(struct thread *, void *);
+int	darwin_sysctl(struct thread *, void *);
 int	darwin_mach_vm_allocate(struct thread *, void *);
 int	darwin_mach_vm_deallocate(struct thread *, void *);
 int	darwin_mach_vm_map(struct thread *, void *);

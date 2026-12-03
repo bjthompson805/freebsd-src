@@ -561,6 +561,8 @@ darwin_modevent(module_t mod __unused, int type, void *data __unused)
 		if (error == 0)
 			error = darwin_commpage_init();
 		if (error == 0)
+			darwin_pthread_init();
+		if (error == 0)
 			error = exec_register(&macho_execsw);
 		if (error == 0)
 			printf("darwin: Mach-O (arm64) binaries enabled\n");
@@ -570,6 +572,7 @@ darwin_modevent(module_t mod __unused, int type, void *data __unused)
 			return (EBUSY);
 		error = exec_unregister(&macho_execsw);
 		if (error == 0) {
+			darwin_pthread_fini();
 			darwin_commpage_fini();
 			darwin_sysvec_fini();
 		}
