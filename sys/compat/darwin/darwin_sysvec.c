@@ -548,9 +548,12 @@ static const struct {
 	{ 28,	"task_self_trap",	"task_self_trap" },
 	{ 29,	"host_self_trap",	"host_self_trap" },
 	{ 31,	"mach_msg_trap",	"mach_msg_trap" },
+	{ 40,	"mach_port_get_attributes",
+	    "_kernelrpc_mach_port_get_attributes_trap" },
 	{ 44,	"task_name_for_pid",	"task_name_for_pid" },
 	{ 45,	"task_for_pid",		"task_for_pid" },
 	{ 51,	"macx_triggers",	"macx_triggers" },
+	{ 76,	"mach_port_type",	"_kernelrpc_mach_port_type_trap" },
 	{ 77,	"mach_port_request_notification",
 	    "_kernelrpc_mach_port_request_notification_trap" },
 };

@@ -120,6 +120,19 @@ struct _kernelrpc_mach_port_move_member_trap_args {
 	char member_l_[PADL_(mach_port_name_t)]; mach_port_name_t member; char member_r_[PADR_(mach_port_name_t)];
 	char after_l_[PADL_(mach_port_name_t)]; mach_port_name_t after; char after_r_[PADR_(mach_port_name_t)];
 };
+/* xnu-7195 mach_traps.h: traps -40 and -76 */
+struct _kernelrpc_mach_port_get_attributes_trap_args {
+	char target_l_[PADL_(mach_port_name_t)]; mach_port_name_t target; char target_r_[PADR_(mach_port_name_t)];
+	char name_l_[PADL_(mach_port_name_t)]; mach_port_name_t name; char name_r_[PADR_(mach_port_name_t)];
+	char flavor_l_[PADL_(mach_port_flavor_t)]; mach_port_flavor_t flavor; char flavor_r_[PADR_(mach_port_flavor_t)];
+	char info_l_[PADL_(integer_t *)]; integer_t * info; char info_r_[PADR_(integer_t *)];
+	char count_l_[PADL_(mach_msg_type_number_t *)]; mach_msg_type_number_t * count; char count_r_[PADR_(mach_msg_type_number_t *)];
+};
+struct _kernelrpc_mach_port_type_trap_args {
+	char target_l_[PADL_(mach_port_name_t)]; mach_port_name_t target; char target_r_[PADR_(mach_port_name_t)];
+	char name_l_[PADL_(mach_port_name_t)]; mach_port_name_t name; char name_r_[PADR_(mach_port_name_t)];
+	char ptype_l_[PADL_(mach_port_type_t *)]; mach_port_type_t * ptype; char ptype_r_[PADR_(mach_port_type_t *)];
+};
 struct _kernelrpc_mach_port_insert_right_trap_args {
 	char target_l_[PADL_(mach_port_name_t)]; mach_port_name_t target; char target_r_[PADR_(mach_port_name_t)];
 	char name_l_[PADL_(mach_port_name_t)]; mach_port_name_t name; char name_r_[PADR_(mach_port_name_t)];

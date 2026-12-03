@@ -187,7 +187,7 @@ mach_port_get_srights(
 	mach_port_name_t		name,
 	mach_port_rights_t	*srightsp)
 {
-	ipc_port_t port;
+	ipc_port_t port = IP_NULL;	/* see ipc_object_translate */
 	kern_return_t kr;
 	mach_port_rights_t srights;
 
@@ -429,7 +429,7 @@ mach_port_dnrequest_info(
 	unsigned int	*usedp)
 {
 	unsigned int total, used;
-	ipc_port_t port;
+	ipc_port_t port = IP_NULL;	/* see ipc_object_translate */
 	kern_return_t kr;
 
 	if (space == IS_NULL)

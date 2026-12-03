@@ -676,27 +676,89 @@ sys__kernelrpc_mach_port_request_notification_trap(struct thread *td,
  * with XNU's codes (KERN_INVALID_VALUE, KERN_INVALID_NAME,
  * KERN_INVALID_RIGHT, KERN_UREFS_OVERFLOW).
  */
-int
-sys__kernelrpc_mach_port_mod_refs_trap(struct thread *td, struct _kernelrpc_mach_port_mod_refs_trap_args *uap)
+/*
+ * Whether target names a send right to the caller's own task: xnu's traps
+ * act on current_task() only (port_name_to_task(target) != current_task()
+ * answers MACH_SEND_INVALID_DEST). Same check as task_for_pid's target_tport.
+ */
+static bool
+mach_trap_target_is_self(mach_port_name_t target)
 {
 	task_t self = current_task();
-	ipc_port_t port;
+	ipc_port_t port = IP_NULL;	/* see ipc_object_translate */
 	task_t task;
-	kern_return_t rv = MACH_SEND_INVALID_DEST;
 
-	/* Same check as task_for_pid's target_tport. */
-	if (ipc_port_translate_send(self->itk_space, uap->target,
-	    &port) != KERN_SUCCESS)
-		goto done;
+	if (ipc_port_translate_send(self->itk_space, target, &port) !=
+	    KERN_SUCCESS)
+		return (false);
 	task = (ip_active(port) && ip_kotype(port) == IKOT_TASK) ?
 	    (task_t)port->ip_kobject : TASK_NULL;
 	ip_unlock(port);
-	if (task != self)
-		goto done;
+	return (task == self);
+}
 
-	rv = mach_port_mod_refs(self->itk_space, uap->name, uap->right,
-	    uap->delta);
+int
+sys__kernelrpc_mach_port_mod_refs_trap(struct thread *td, struct _kernelrpc_mach_port_mod_refs_trap_args *uap)
+{
+	kern_return_t rv = MACH_SEND_INVALID_DEST;
+
+	if (mach_trap_target_is_self(uap->target))
+		rv = mach_port_mod_refs(current_task()->itk_space, uap->name,
+		    uap->right, uap->delta);
+	td->td_retval[0] = rv;
+	return (0);
+}
+
+/*
+ * As xnu-7195 osfmk/ipc/mach_kernelrpc.c: count is copied in
+ * (MACH_SEND_INVALID_DATA if that fails) and clamped to the MIG reply's
+ * port_info_out[17]; count, then that many integers, are copied out. A
+ * failed copyout's errno is the result, as there.
+ */
+#define	MACH_PORT_INFO_MAX	17	/* __Reply__mach_port_get_attributes_t */
+
+int
+sys__kernelrpc_mach_port_get_attributes_trap(struct thread *td,
+    struct _kernelrpc_mach_port_get_attributes_trap_args *uap)
+{
+	integer_t info[MACH_PORT_INFO_MAX];
+	mach_msg_type_number_t count;
+	kern_return_t rv = MACH_SEND_INVALID_DEST;
+
+	if (!mach_trap_target_is_self(uap->target))
+		goto done;
+	bzero(info, sizeof(info));
+	if (copyin(uap->count, &count, sizeof(count)) != 0) {
+		rv = MACH_SEND_INVALID_DATA;
+		goto done;
+	}
+	if (count > MACH_PORT_INFO_MAX)
+		count = MACH_PORT_INFO_MAX;
+	rv = mach_port_get_attributes(current_task()->itk_space, uap->name,
+	    uap->flavor, info, &count);
+	if (rv == KERN_SUCCESS)
+		rv = copyout(&count, uap->count, sizeof(count));
+	if (rv == KERN_SUCCESS && count > 0)
+		rv = copyout(info, uap->info, count * sizeof(info[0]));
 done:
+	td->td_retval[0] = rv;
+	return (0);
+}
+
+/* As xnu-7195: the type is copied out; a failed copyout's errno is the result. */
+int
+sys__kernelrpc_mach_port_type_trap(struct thread *td,
+    struct _kernelrpc_mach_port_type_trap_args *uap)
+{
+	mach_port_type_t type;
+	kern_return_t rv = MACH_SEND_INVALID_DEST;
+
+	if (mach_trap_target_is_self(uap->target)) {
+		rv = mach_port_type(current_task()->itk_space, uap->name,
+		    &type);
+		if (rv == KERN_SUCCESS)
+			rv = copyout(&type, uap->ptype, sizeof(type));
+	}
 	td->td_retval[0] = rv;
 	return (0);
 }

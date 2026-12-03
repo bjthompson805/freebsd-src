@@ -357,8 +357,22 @@ darwin_getrusage(struct thread *td, void *argp)
 	int error;
 
 	error = kern_getrusage(td, (int)a[0], &ru);
-	if (error == 0)
-		error = darwin_rusage_out(&ru, (void *)a[1]);
+	if (error != 0)
+		return (error);
+	/*
+	 * xnu keeps the exact peak; FreeBSD samples it at statclock ticks, so
+	 * a short-lived process can read 0. Raise RUSAGE_SELF's to at least
+	 * the resident size now, computed as statclock does (KiB).
+	 */
+	if ((int)a[0] == RUSAGE_SELF) {
+		long rss;
+
+		rss = vmspace_resident_count(td->td_proc->p_vmspace) *
+		    (PAGE_SIZE / 1024);
+		if (ru.ru_maxrss < rss)
+			ru.ru_maxrss = rss;
+	}
+	error = darwin_rusage_out(&ru, (void *)a[1]);
 	return (error);
 }
 

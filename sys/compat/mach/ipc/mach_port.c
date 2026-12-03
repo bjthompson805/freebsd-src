@@ -977,7 +977,11 @@ mach_port_get_set_status(
 	for (;;) {
 		mach_port_name_t *names;
 		ipc_pset_t pset;
-		ipc_object_t obj;
+		/*
+		 * NULL every pass: ipc_object_translate locks only an object
+		 * it was not handed, and a retry would hand it this set.
+		 */
+		ipc_object_t obj = IO_NULL;
 
 		addr = malloc(size, M_MACH_VM, M_NOWAIT);
 		if (addr == NULL)
@@ -1623,7 +1627,7 @@ thread_activation_create(task_t task, mach_port_name_t name,
 			 thread_act_t *new_act)
 {
 	ipc_space_t space;
-	ipc_object_t object;
+	ipc_object_t object = IO_NULL;	/* see ipc_object_translate */
 	kern_return_t kr;
 	thread_act_t thr_act;
 	int is_port = 1;
