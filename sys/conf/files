@@ -4684,6 +4684,8 @@ compat/mach/mach_vm.c			optional compat_mach compile-with "${NORMAL_C} ${COMPAT_
 compat/mach/proc_info.c			optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/task_server.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 compat/mach/vm_map_server.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
+compat/mach/thread_act_server.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
+compat/mach/mach_thread_act.c		optional compat_mach compile-with "${NORMAL_C} ${COMPAT_MACH_C}"
 
 # Linux Kernel Programming Interface
 compat/linuxkpi/common/src/linux_80211.c	optional compat_linuxkpi wlan \

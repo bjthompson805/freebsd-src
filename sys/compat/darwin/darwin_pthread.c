@@ -188,6 +188,24 @@ darwin_pdata_fork(void *arg __unused, struct proc *p1, struct proc *p2,
 
 static eventhandler_tag darwin_exit_tag, darwin_fork_tag;
 
+/*
+ * mach.ko's thread_info(THREAD_IDENTIFIER_INFO): xnu thread_dispatchqaddr()
+ * is the thread's TSD base plus the dispatchqueue_offset the process gave
+ * bsdthread_register (0 if it gave none).
+ */
+static uint64_t
+darwin_dispatch_qaddr(struct proc *p, uint64_t thread_handle)
+{
+	struct darwin_pdata *pd;
+	uint64_t off = 0;
+
+	mtx_lock(&darwin_pmtx);
+	if ((pd = darwin_pdata_find(p)) != NULL)
+		off = pd->dispatch_queue_offset;
+	mtx_unlock(&darwin_pmtx);
+	return (thread_handle + off);
+}
+
 void
 darwin_pthread_init(void)
 {
@@ -199,6 +217,7 @@ darwin_pthread_init(void)
 	    darwin_pdata_exit, NULL, EVENTHANDLER_PRI_ANY);
 	darwin_fork_tag = EVENTHANDLER_REGISTER(process_fork,
 	    darwin_pdata_fork, NULL, EVENTHANDLER_PRI_ANY);
+	mach_thread_dispatch_qaddr_hook = darwin_dispatch_qaddr;
 }
 
 void
@@ -207,6 +226,7 @@ darwin_pthread_fini(void)
 	struct darwin_pdata *pd;
 	int i;
 
+	mach_thread_dispatch_qaddr_hook = NULL;
 	EVENTHANDLER_DEREGISTER(process_exit, darwin_exit_tag);
 	EVENTHANDLER_DEREGISTER(process_fork, darwin_fork_tag);
 	for (i = 0; i < DARWIN_PHASH; i++)

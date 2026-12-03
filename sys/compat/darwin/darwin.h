@@ -204,6 +204,9 @@ int	mach_darwin_thread_port(struct thread *td, mach_port_name_t *namep);
 int	mach_darwin_port_to_thread(mach_port_name_t name, pid_t *pidp,
 	    lwpid_t *tidp);
 int	mach_darwin_port_deallocate(mach_port_name_t name);
+/* mach_thread_act.c: thread_info's dispatch queue address (darwin_pthread.c) */
+extern uint64_t	(*mach_thread_dispatch_qaddr_hook)(struct proc *p,
+		    uint64_t thread_handle);
 int	sys_semaphore_signal_trap(struct thread *, void *);
 int	sys_semaphore_signal_all_trap(struct thread *, void *);
 int	sys_semaphore_signal_thread_trap(struct thread *, void *);

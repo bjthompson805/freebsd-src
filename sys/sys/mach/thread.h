@@ -73,6 +73,13 @@ struct thread_shuttle {
 	struct exception_action exc_actions[EXC_TYPES_COUNT];
 	int		ref_count;	/* number of references to me */
 	int ith_active;
+	/*
+	 * thread_suspend/thread_resume (mach_thread_act.c): the Mach suspend
+	 * count, and set while the thread waits in the suspension AST. Both
+	 * under mach_thread_act.c's mutex.
+	 */
+	int		ith_suspend;
+	int		ith_parked;
 
 
 #define	ith_wait_result		wait_result
@@ -631,6 +638,42 @@ extern thread_t		mach_td_thread(
 /* Tear down td's Mach thread state, if any (the exec hook, #269). */
 extern void		mach_thread_exit(
 				struct thread	*td);
+
+/*
+ * thread_act subsystem (thread_act_server.c, generated from
+ * thread_act.defs; implemented in mach_thread_act.c).
+ */
+kern_return_t	act_get_state(thread_act_t, int, thread_state_t,
+		    mach_msg_type_number_t *);
+kern_return_t	act_set_state(thread_act_t, int, thread_state_t,
+		    mach_msg_type_number_t);
+kern_return_t	thread_get_state(thread_act_t, thread_state_flavor_t,
+		    thread_state_t, mach_msg_type_number_t *);
+kern_return_t	thread_set_state(thread_act_t, thread_state_flavor_t,
+		    thread_state_t, mach_msg_type_number_t);
+kern_return_t	thread_suspend(thread_act_t);
+kern_return_t	thread_resume(thread_act_t);
+kern_return_t	thread_info(thread_act_t, thread_flavor_t, thread_info_t,
+		    mach_msg_type_number_t *);
+kern_return_t	thread_set_exception_ports(thread_act_t, exception_mask_t,
+		    mach_port_t, exception_behavior_t, thread_state_flavor_t);
+kern_return_t	thread_get_exception_ports(thread_act_t, exception_mask_t,
+		    exception_mask_array_t, mach_msg_type_number_t *,
+		    exception_handler_array_t, exception_behavior_array_t,
+		    exception_flavor_array_t);
+kern_return_t	thread_swap_exception_ports(thread_act_t, exception_mask_t,
+		    mach_port_t, exception_behavior_t, thread_state_flavor_t,
+		    exception_mask_array_t, mach_msg_type_number_t *,
+		    exception_handler_array_t, exception_behavior_array_t,
+		    exception_flavor_array_t);
+void		mach_thread_act_init(void);
+void		mach_thread_act_fini(void);
+/*
+ * darwin.ko's: a thread's libdispatch queue address from its TSD base
+ * (xnu thread_dispatchqaddr). Called with p held, unlocked.
+ */
+extern uint64_t	(*mach_thread_dispatch_qaddr_hook)(struct proc *p,
+		    uint64_t thread_handle);
 
 static __inline thread_t
 current_thread(void)

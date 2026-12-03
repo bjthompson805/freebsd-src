@@ -18,7 +18,7 @@ SRCS=	clock_server.c compat_stubs.c host_priv_server.c iokit_kextd.c \
 	mach_port_server.c mach_processor.c mach_semaphore.c mach_stats.c \
 	mach_swap_triggers.c mach_syscall_wire.c mach_task.c mach_test.c \
 	mach_thread.c mach_traps.c mach_vm_server.c mach_vm.c proc_info.c \
-	task_server.c vm_map_server.c \
+	task_server.c vm_map_server.c thread_act_server.c mach_thread_act.c \
 	opt_compat_mach.h vnode_if.h
 
 # As COMPAT_MACH_C in conf/kern.pre.mk; the code isn't -Werror clean.
@@ -29,7 +29,7 @@ WERROR=
 # What darwin.ko calls directly (compat/darwin/darwin.h).
 EXPORT_SYMS=	mach_darwin_thread_port mach_darwin_port_to_thread \
 		mach_darwin_port_deallocate semaphore_signal_internal_trap \
-		semaphore_wait_names \
+		semaphore_wait_names mach_thread_dispatch_qaddr_hook \
 		sys_semaphore_signal_trap sys_semaphore_signal_all_trap \
 		sys_semaphore_signal_thread_trap sys_semaphore_wait_trap \
 		sys_semaphore_wait_signal_trap sys_semaphore_timedwait_trap \

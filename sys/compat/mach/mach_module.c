@@ -51,6 +51,10 @@
 #include <sys/selinfo.h>
 #include <sys/event.h>
 
+/* mach_thread_act.c */
+void	mach_thread_act_init(void);
+void	mach_thread_act_fini(void);
+
 /* td's Mach thread, ABI-checked (mach_thread.c). */
 thread_t mach_td_thread(struct thread *td);
 
@@ -330,6 +334,7 @@ mach_mod_init(void)
 		printf("failed to register osx calls: %d\n", err);
 		return (EINVAL);
 	}
+	mach_thread_act_init();	/* thread_suspend's AST */
 	/*
 	 * Out-of-tree workaround: stock FreeBSD's kqueue_add_filteropts
 	 * rejects EVFILT_MACHPORT (-16) because it's out of bounds —
@@ -399,6 +404,7 @@ mach_mod_uninit(void)
 	    err != EINVAL)
 		return (err);	/* a kqueue still uses the filter */
 	syscall_helper_unregister(osx_syscalls);
+	mach_thread_act_fini();
 	return (0);
 }
 

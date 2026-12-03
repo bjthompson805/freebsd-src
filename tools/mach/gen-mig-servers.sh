@@ -205,6 +205,9 @@ gen_one() {
     case "$sub" in
     task)   extra_inc="#include <sys/mach/task.h>" ;;
     vm_map) extra_inc="#include <sys/mach/vm_types.h>" ;;
+    # thread_act: written for darwin.ko; its kernel entry points
+    # (thread_get_state, thread_suspend, ...) are declared in thread.h.
+    thread_act) extra_inc="#include <sys/mach/thread.h>" ;;
     *)      extra_inc="" ;;
     esac
 
@@ -288,5 +291,9 @@ gen_one host_priv
 gen_one task
 gen_one vm_map
 gen_one mach_vm
+
+# thread_act  3600-3615  (2026: written for darwin.ko from Apple's
+# thread_act.defs; see the header of sys/sys/mach/thread_act.defs)
+gen_one thread_act
 
 echo "==> MIG generation complete"

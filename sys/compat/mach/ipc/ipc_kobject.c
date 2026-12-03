@@ -187,6 +187,8 @@ mach_msg_size_t mig_reply_size;
 #include <sys/mach/mach_vm_server.h>
 #include <sys/mach/task_server.h>
 #include <sys/mach/vm_map_server.h>
+/* thread_act_server.c (generated from thread_act.defs) */
+extern const struct thread_act_subsystem thread_act_subsystem;
 
 #if 0
 #include <sys/mach/bootstrap_server.h>
@@ -213,7 +215,8 @@ rpc_subsystem_t mig_e[] = {
 	(rpc_subsystem_t)&mach_vm_subsystem,
 	(rpc_subsystem_t)&task_subsystem,
 	(rpc_subsystem_t)&vm_map_subsystem,
-#if 0	
+	(rpc_subsystem_t)&thread_act_subsystem,
+#if 0
 	(rpc_subsystem_t)&clock_subsystem,
 	(rpc_subsystem_t)&do_bootstrap_subsystem,
 	(rpc_subsystem_t)&ds_device_subsystem,

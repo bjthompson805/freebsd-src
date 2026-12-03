@@ -569,6 +569,55 @@ task_threads(
 	thread_act_array_t	*thr_act_list,
 	mach_msg_type_number_t	*count)
 {
+	/*
+	 * darwin.ko: the threads of task's process as send rights to their
+	 * thread ports, in an M_MACH_TMP array (ipc_kmsg's OOL ports copyout
+	 * frees it so); task_server.c moves the rights out (disposition 17).
+	 * Only threads that have Mach state are listed: making it can sleep,
+	 * which the process lock (that keeps the thread alive) does not allow.
+	 * darwin.ko gives it to every pthread and workqueue thread at
+	 * creation, and libpthread's mach_thread_self() to the main thread.
+	 */
+	struct proc *p;
+	struct thread *td;
+	ipc_port_t *ports;
+	thread_t act;
+	int n, nt;
+
+	if (task == TASK_NULL || (p = task->itk_p) == NULL)
+		return (KERN_INVALID_ARGUMENT);
+	PROC_LOCK(p);
+	for (;;) {
+		nt = p->p_numthreads;
+		PROC_UNLOCK(p);
+		ports = malloc(MAX(nt, 1) * sizeof(*ports), M_MACH_TMP,
+		    M_WAITOK | M_ZERO);
+		PROC_LOCK(p);
+		if (p->p_numthreads <= nt)
+			break;
+		PROC_UNLOCK(p);
+		free(ports, M_MACH_TMP);
+		PROC_LOCK(p);
+	}
+	n = 0;
+	FOREACH_THREAD_IN_PROC(p, td) {
+		if ((act = mach_td_thread(td)) == THREAD_NULL)
+			continue;
+		act_lock(act);
+		if (act->ith_self != IP_NULL)
+			ports[n] = ipc_port_make_send(act->ith_self);
+		act_unlock(act);
+		if (IP_VALID(ports[n]))
+			n++;
+	}
+	PROC_UNLOCK(p);
+	if (n == 0) {
+		free(ports, M_MACH_TMP);
+		ports = NULL;
+	}
+	*thr_act_list = (thread_act_array_t)ports;
+	*count = n;
+	return (KERN_SUCCESS);
 #if 0
 	unsigned int		actual;	/* this many thr_acts */
 	thread_act_t		thr_act;

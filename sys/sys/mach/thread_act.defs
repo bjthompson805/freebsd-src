@@ -1,0 +1,123 @@
+/*
+ * thread_act.defs -- MIG interface for the thread_act subsystem
+ * (msgh_id 3600-3615): the RPC surface of a thread port.
+ *
+ * Written for darwin.ko's processes from Apple's osfmk/mach/thread_act.defs
+ * (xnu-7195, Darling's copy), in the style of task.defs here: the routine
+ * ORDER is Apple's, because msgh_id is 3600 + index and the client stubs in
+ * libsystem_kernel were generated from Apple's file. The ids were checked
+ * against those stubs (thread_act-*-User.c in Darling's build: msgh_id 3600
+ * thread_terminate ... 3615 thread_swap_exception_ports).
+ *
+ * Only what darwin.ko's processes use is a routine; every other slot is a
+ * skip; and answers MIG_BAD_ID, as an unknown id does:
+ *
+ *   3600 thread_terminate       3607 thread_abort
+ *   3608 thread_abort_safely    3609 thread_depress_abort
+ *   3610 thread_get_special_port 3611 thread_set_special_port
+ *
+ * Apple's 3616 on (thread_policy, ..., thread_get_exception_ports_info) are
+ * left out: the subsystem ends at 3615.
+ *
+ * Apple's KERNEL_SERVER spellings (thread_get_state_to_user,
+ * act_set_state_from_user, ...) are collapsed to the plain names, as in
+ * task.defs; Apple's thread_read_t / thread_inspect_t parameters are
+ * thread_act_t here: on the wire all three are a send right, they differ
+ * only in the kernel's port conversion, and this kernel has one.
+ *
+ * Two wire bounds are Apple's, not NextBSD's mach_types.defs defaults:
+ *   THREAD_STATE_MAX  1296 words (xnu osfmk/mach/arm/thread_state.h);
+ *                     mach_types.defs' default is 32, smaller than an
+ *                     arm64 thread state (68 words).
+ *   thread_info_t     32 integers (xnu mach_types.defs); NextBSD's is 12,
+ *                     too small for THREAD_EXTENDED_INFO (28).
+ */
+
+subsystem
+#if	KERNEL_SERVER
+	  KernelServer
+#endif	/* KERNEL_SERVER */
+	  thread_act 3600;
+
+#define	THREAD_STATE_MAX	1296
+
+#include <mach/std_types.defs>
+#include <mach/mach_types.defs>
+
+type darwin_thread_info_t	= array[*:32] of integer_t
+		ctype: thread_info_t;
+
+skip;	/* 3600 thread_terminate */
+
+/* 3601 */
+routine act_get_state(
+		target_act	: thread_act_t;
+		flavor		: int;
+	out	old_state	: thread_state_t, CountInOut);
+
+/* 3602 */
+routine act_set_state(
+		target_act	: thread_act_t;
+		flavor		: int;
+		new_state	: thread_state_t);
+
+/* 3603 */
+routine thread_get_state(
+		target_act	: thread_act_t;
+		flavor		: thread_state_flavor_t;
+	out	old_state	: thread_state_t, CountInOut);
+
+/* 3604 */
+routine thread_set_state(
+		target_act	: thread_act_t;
+		flavor		: thread_state_flavor_t;
+		new_state	: thread_state_t);
+
+/* 3605 */
+routine thread_suspend(
+		target_act	: thread_act_t);
+
+/* 3606 */
+routine thread_resume(
+		target_act	: thread_act_t);
+
+skip;	/* 3607 thread_abort */
+skip;	/* 3608 thread_abort_safely */
+skip;	/* 3609 thread_depress_abort */
+skip;	/* 3610 thread_get_special_port */
+skip;	/* 3611 thread_set_special_port */
+
+/* 3612 */
+routine thread_info(
+		target_act	: thread_act_t;
+		flavor		: thread_flavor_t;
+	out	thread_info_out	: darwin_thread_info_t, CountInOut);
+
+/* 3613 */
+routine	thread_set_exception_ports(
+		thread		: thread_act_t;
+		exception_mask	: exception_mask_t;
+		new_port	: mach_port_t;
+		behavior	: exception_behavior_t;
+		new_flavor	: thread_state_flavor_t);
+
+/* 3614 */
+routine thread_get_exception_ports(
+		thread		: thread_act_t;
+		exception_mask	: exception_mask_t;
+	  out	masks		: exception_mask_array_t;
+	  out	old_handlers	: exception_handler_array_t, SameCount;
+	  out	old_behaviors	: exception_behavior_array_t, SameCount;
+	  out	old_flavors	: exception_flavor_array_t, SameCount);
+
+/* 3615 */
+routine	thread_swap_exception_ports(
+		thread		: thread_act_t;
+		exception_mask	: exception_mask_t;
+		new_port	: mach_port_t;
+		behavior	: exception_behavior_t;
+		new_flavor	: thread_state_flavor_t;
+	  out	masks		: exception_mask_array_t;
+	  out	old_handlers	: exception_handler_array_t, SameCount;
+	  out	old_behaviors	: exception_behavior_array_t, SameCount;
+	  out	old_flavors	: exception_flavor_array_t, SameCount);
