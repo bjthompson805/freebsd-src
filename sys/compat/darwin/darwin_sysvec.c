@@ -131,6 +131,14 @@ darwin_fetch_syscall_args(struct thread *td)
 	return (0);
 }
 
+/* arm64 svc_handler(): Darwin's system calls are `svc #0x80`. */
+static int
+darwin_trap(struct thread *td)
+{
+
+	return ((td->td_frame->tf_esr & ESR_ELx_ISS_MASK) == 0x80 ? 0 : 1);
+}
+
 static void
 darwin_set_syscall_retval(struct thread *td, int error)
 {
@@ -299,6 +307,7 @@ struct sysentvec darwin_sysvec = {
 	.sv_set_syscall_retval = darwin_set_syscall_retval,
 	.sv_fetch_syscall_args = darwin_fetch_syscall_args,
 	.sv_syscallnames = darwin_syscallnames,
+	.sv_trap	= darwin_trap,
 };
 
 /* BSD calls whose FreeBSD implementation already has Darwin's ABI. */

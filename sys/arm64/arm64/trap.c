@@ -196,8 +196,14 @@ test_bs_fault(void *addr)
 static bool
 svc_handler(struct thread *td, struct trapframe *frame)
 {
+	struct sysentvec *sv = td->td_proc->p_sysent;
 
-	if ((frame->tf_esr & ESR_ELx_ISS_MASK) == 0) {
+	/*
+	 * svc #0 is a system call. An ABI can claim other immediates with
+	 * sv_trap, which returns 0 to accept (Darwin uses svc #0x80).
+	 */
+	if ((frame->tf_esr & ESR_ELx_ISS_MASK) == 0 ||
+	    (sv->sv_trap != NULL && sv->sv_trap(td) == 0)) {
 		syscallenter(td);
 		syscallret(td);
 		/* Skip userret as syscallret already called it */
