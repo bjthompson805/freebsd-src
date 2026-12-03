@@ -74,6 +74,14 @@ int	darwin_csrctl(struct thread *, void *);
 int	darwin_gethostuuid(struct thread *, void *);
 int	darwin_shm_open(struct thread *, void *);
 int	darwin_shm_unlink(struct thread *, void *);
+/* darwin_psem.c */
+int	darwin_sem_open(struct thread *, void *);
+int	darwin_sem_close(struct thread *, void *);
+int	darwin_sem_unlink(struct thread *, void *);
+int	darwin_sem_wait(struct thread *, void *);
+int	darwin_sem_trywait(struct thread *, void *);
+int	darwin_sem_post(struct thread *, void *);
+bool	darwin_psem_busy(void);
 int	darwin_fsgetpath(struct thread *, void *);
 int	darwin_getattrlist(struct thread *, void *);
 int	darwin_mremap_encrypted(struct thread *, void *);
@@ -135,6 +143,10 @@ int	darwin_ioctl(struct thread *, void *);
 void	darwin_pthread_init(void);
 void	darwin_pthread_fini(void);
 void	darwin_pdata_exec(struct proc *p);
+void	darwin_pdata_set_strings(struct proc *p, uint64_t addr, size_t len,
+	    int argc);
+int	darwin_pdata_strings(struct proc *p, uint64_t *addr, size_t *len,
+	    int *argc);
 int	darwin_bsdthread_register(struct thread *, void *);
 int	darwin_bsdthread_ctl(struct thread *, void *);
 int	darwin_sigaction(struct thread *, void *);

@@ -318,6 +318,8 @@ struct knote {
 #define KN_DETACHED	0x08			/* knote is detached */
 #define KN_MARKER	0x20			/* ignore this knote */
 #define KN_KQUEUE	0x40			/* this knote belongs to a kq */
+#define	KN_DEFERDELETE	0x80			/* (Darwin) EV_DELETE deferred
+						   until re-enabled */
 #define	KN_SCAN		0x100			/* flux set in kqueue_scan() */
 #define	KN_CPONFORK	(KN_ACTIVE | KN_DISABLED) /* state preserved by fork */
 	int			kn_influx;

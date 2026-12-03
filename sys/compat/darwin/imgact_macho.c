@@ -572,7 +572,8 @@ darwin_modevent(module_t mod __unused, int type, void *data __unused)
 			printf("darwin: Mach-O (arm64) binaries enabled\n");
 		return (error);
 	case MOD_UNLOAD:
-		if (darwin_procs_running())
+		/* a semaphore file (inherited, or passed) needs our fileops */
+		if (darwin_procs_running() || darwin_psem_busy())
 			return (EBUSY);
 		error = exec_unregister(&macho_execsw);
 		if (error == 0) {

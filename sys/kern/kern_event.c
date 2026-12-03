@@ -1663,6 +1663,21 @@ knote_udata_match(const struct knote *kn, const struct kevent *kev)
 }
 
 /*
+ * EV_DISPATCH | EV_UDATA_SPECIFIC is xnu's EV_DISPATCH2 (Darwin ABI). After
+ * such a knote's event is taken it stays disabled until the taker enables
+ * it again, and its udata is the owner's object (libdispatch's unote). An
+ * EV_DELETE in that window is deferred, as xnu-7195 kevent_register()
+ * defer-delete: the call answers EINPROGRESS and the owner keeps its
+ * object; when the taker enables the knote, it delivers a last event
+ * (EV_DISPATCH2 | EV_ONESHOT | EV_DELETE) and is dropped, and only then
+ * does the owner free the object. Without this the owner freed it while
+ * the taker was still handling its event.
+ */
+#define	KN_DISPATCH2(kn)						\
+	(((kn)->kn_flags & (EV_DISPATCH | EV_UDATA_SPECIFIC)) ==	\
+	    (EV_DISPATCH | EV_UDATA_SPECIFIC))
+
+/*
  * A ref to kq (obtained via kqueue_acquire) must be held.
  */
 static int
@@ -1885,6 +1900,14 @@ findkn:
 	}
 
 	if (kev->flags & EV_DELETE) {
+		/* xnu defer-delete (KN_DISPATCH2 above) */
+		if ((kev->flags & EV_ENABLE) == 0 && KN_DISPATCH2(kn) &&
+		    (kn->kn_status & KN_DISABLED) != 0) {
+			kn->kn_status |= KN_DEFERDELETE;
+			KQ_UNLOCK(kq);
+			error = EINPROGRESS;
+			goto done;
+		}
 		kn_enter_flux(kn);
 		KQ_UNLOCK(kq);
 		knote_drop(kn, td);
@@ -1900,6 +1923,21 @@ findkn:
 		kn->kn_status &= ~KN_DISABLED;
 	else if ((kev->flags & EV_DISABLE) != 0)
 		kn->kn_status |= KN_DISABLED;
+
+	if ((kn->kn_status & KN_DEFERDELETE) != 0) {
+		/*
+		 * A deferred delete (KN_DISPATCH2 above): the filter has had
+		 * its last say. Enabling it makes it deliver the last event,
+		 * as xnu's FILTER_ACTIVE for such a knote.
+		 */
+		if ((kev->flags & EV_ENABLE) != 0) {
+			kn->kn_status |= KN_ACTIVE;
+			if ((kn->kn_status & (KN_QUEUED | KN_DISABLED)) == 0)
+				knote_enqueue(kn);
+		}
+		KQ_UNLOCK(kq);
+		goto done;
+	}
 
 	/*
 	 * The user may change some filter values after the initial EV_ADD,
@@ -2236,6 +2274,36 @@ retry:
 			knote_drop(kn, td);
 			KQ_LOCK(kq);
 			continue;
+		} else if ((kn->kn_status & KN_DEFERDELETE) != 0) {
+			/*
+			 * A deferred delete enabled again (KN_DISPATCH2
+			 * above): its last event, as xnu's fake
+			 * end-of-life kevent, then the knote goes.
+			 */
+			kn->kn_status &= ~KN_QUEUED;
+			kn_enter_flux(kn);
+			kq->kq_count--;
+			KQ_UNLOCK(kq);
+			memset(kevp, 0, sizeof(*kevp));
+			kevp->ident = kn->kn_id;
+			kevp->filter = kn->kn_filter;
+			kevp->flags = EV_DISPATCH | EV_UDATA_SPECIFIC |
+			    EV_ONESHOT | EV_DELETE;
+			kevp->udata = kn->kn_kevent.udata;
+			knote_drop(kn, td);
+			KQ_LOCK(kq);
+			kn = NULL;
+		} else if ((kn->kn_flags & EV_ONESHOT) == EV_ONESHOT &&
+		    KN_DISPATCH2(kn)) {
+			/*
+			 * xnu: a oneshot EV_DISPATCH2 event isn't dropped but
+			 * enters defer-delete, disabled: the owner enables it
+			 * (or deletes it with EV_ENABLE) when done with it.
+			 */
+			kn->kn_status &= ~(KN_QUEUED | KN_ACTIVE);
+			kn->kn_status |= KN_DEFERDELETE | KN_DISABLED;
+			kq->kq_count--;
+			*kevp = kn->kn_kevent;
 		} else if ((kn->kn_flags & EV_ONESHOT) == EV_ONESHOT) {
 			kn->kn_status &= ~KN_QUEUED;
 			kn_enter_flux(kn);

@@ -28,10 +28,12 @@
 #include <sys/jail.h>
 #include <sys/malloc.h>
 #include <sys/proc.h>
+#include <sys/ptrace.h>
 #include <sys/smp.h>
 #include <sys/syslimits.h>
 #include <sys/sysproto.h>
 #include <sys/time.h>
+#include <sys/vnode.h>
 
 #include <vm/vm.h>
 #include <vm/vm_param.h>
@@ -476,6 +478,95 @@ darwin_sysctl_name2oid(struct thread *td, void *oldp, void *oldlenp,
 	return (error);
 }
 
+#define	D_KERN_PROCARGS		38
+#define	D_KERN_PROCARGS2	49
+
+/*
+ * kern.procargs / kern.procargs2 {CTL_KERN, 38|49, pid}, as xnu-7195
+ * kern_sysctl.c sysctl_procargsx: the executable's path (NUL-padded to a
+ * word) followed by the argument and environment strings, procargs2 with
+ * argc in front. A short buffer gets the end of the data, as xnu's. The
+ * caller must have the target's uid or be root (EINVAL otherwise), and the
+ * target must be a Darwin process. My choices: the path is the executable
+ * as the target sees it (darwin_path_view of its text vnode), xnu's apple
+ * strings (stack guard, entropy) are not returned, and old procargs does
+ * not append xnu's copy of argv[0] after the data.
+ */
+static int
+darwin_sysctl_procargs(struct thread *td, int pid, bool argc_yes,
+    void *oldp, void *oldlenp)
+{
+	struct proc *p;
+	struct vnode *vp;
+	char *path = NULL, *freepath = NULL, *buf;
+	const char *view;
+	uint64_t addr;
+	size_t strlen_, pathlen, datalen, buflen, size, oldlen;
+	int argc, error;
+
+	if ((p = pfind(pid)) == NULL)
+		return (EINVAL);
+	if (p_cansee(td, p) != 0 || p->p_sysent != &darwin_sysvec ||
+	    (p->p_ucred->cr_uid != td->td_ucred->cr_uid &&
+	    td->td_ucred->cr_uid != 0) ||
+	    darwin_pdata_strings(p, &addr, &strlen_, &argc) != 0) {
+		PROC_UNLOCK(p);
+		return (EINVAL);
+	}
+	_PHOLD(p);
+	vp = p->p_textvp;
+	if (vp != NULL)
+		vref(vp);
+	PROC_UNLOCK(p);
+	if (vp != NULL) {
+		vn_fullpath(vp, &path, &freepath);
+		vrele(vp);
+	}
+	view = path != NULL ? darwin_path_view(path) : "";
+	pathlen = roundup2(strlen(view) + 1, sizeof(void *));
+	datalen = pathlen + strlen_;
+
+	if (oldp == NULL) {
+		/* xnu's size estimate */
+		size = datalen + (argc_yes ? sizeof(int) :
+		    PATH_MAX + 6 * sizeof(int));
+		size = roundup2(size, sizeof(int));
+		error = copyout(&size, oldlenp, sizeof(size));
+		goto out;
+	}
+	if ((error = copyin(oldlenp, &oldlen, sizeof(oldlen))) != 0)
+		goto out;
+	buflen = oldlen - (argc_yes ? sizeof(int) : 0);
+	if (oldlen < (argc_yes ? sizeof(int) : 1) || buflen > ARG_MAX) {
+		error = EINVAL;
+		goto out;
+	}
+	buf = malloc(datalen, M_TEMP, M_WAITOK | M_ZERO);
+	strlcpy(buf, view, pathlen);
+	if (proc_readmem(td, p, addr, buf + pathlen, strlen_) !=
+	    (ssize_t)strlen_)
+		error = EIO;
+	else {
+		/* a short buffer gets the end, as xnu */
+		size = MIN(buflen, datalen);
+		if (argc_yes) {
+			error = copyout(&argc, oldp, sizeof(argc));
+			if (error == 0)
+				error = copyout(buf + datalen - size,
+				    (char *)oldp + sizeof(int), size);
+			size += sizeof(int);
+		} else
+			error = copyout(buf + datalen - size, oldp, size);
+		if (error == 0)
+			error = copyout(&size, oldlenp, sizeof(size));
+	}
+	free(buf, M_TEMP);
+out:
+	free(freepath, M_TEMP);
+	PRELE(p);
+	return (error);
+}
+
 /* sysctl(name, namelen, old, oldlenp, new, newlen) */
 int
 darwin_sysctl(struct thread *td, void *argp)
@@ -494,6 +585,10 @@ darwin_sysctl(struct thread *td, void *argp)
 	if ((e = darwin_sysctl_bymib(name, n)) != NULL)
 		return (darwin_sysctl_answer(td, e, (void *)a[2],
 		    (void *)a[3], (void *)a[4]));
+	if (n == 3 && name[0] == D_CTL_KERN && (name[1] == D_KERN_PROCARGS ||
+	    name[1] == D_KERN_PROCARGS2))
+		return (darwin_sysctl_procargs(td, name[2],
+		    name[1] == D_KERN_PROCARGS2, (void *)a[2], (void *)a[3]));
 	/* Darwin CTL_NET (4), PF_ROUTE (17) */
 	if (n == 6 && name[0] == 4 && name[1] == 17 &&
 	    (i = darwin_sysctl_route(td, name, n, (void *)a[2],

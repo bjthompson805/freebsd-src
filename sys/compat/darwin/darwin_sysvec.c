@@ -245,6 +245,9 @@ darwin_copyout_strings(struct image_params *imgp, uintptr_t *stack_base)
 	if (copyout(imgp->args->begin_argv, (void *)ustringp,
 	    ARG_MAX - imgp->args->stringspace) != 0)
 		return (EFAULT);
+	/* for sysctl KERN_PROCARGS/KERN_PROCARGS2 (darwin_sysctl.c) */
+	darwin_pdata_set_strings(imgp->proc, ustringp,
+	    ARG_MAX - imgp->args->stringspace, imgp->args->argc);
 
 	argc = imgp->args->argc;
 	envc = imgp->args->envc;
@@ -620,6 +623,13 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(142, darwin_gethostuuid, 2, "gethostuuid");
 	darwin_sysent_set(266, darwin_shm_open, 3, "shm_open");
 	darwin_sysent_set(267, darwin_shm_unlink, 1, "shm_unlink");
+	darwin_sysent_set(268, darwin_sem_open, 4, "sem_open");
+	darwin_sysent_set(269, darwin_sem_close, 1, "sem_close");
+	darwin_sysent_set(270, darwin_sem_unlink, 1, "sem_unlink");
+	darwin_sysent_set(271, darwin_sem_wait, 1, "sem_wait");
+	darwin_sysent_set(272, darwin_sem_trywait, 1, "sem_trywait");
+	darwin_sysent_set(273, darwin_sem_post, 1, "sem_post");
+	darwin_sysent_set(420, darwin_sem_wait, 1, "sem_wait_nocancel");
 	darwin_sysent_set(427, darwin_fsgetpath, 4, "fsgetpath");
 	darwin_sysent_set(220, darwin_getattrlist, 5, "getattrlist");
 	darwin_sysent_set(228, darwin_getattrlist, 5, "fgetattrlist");

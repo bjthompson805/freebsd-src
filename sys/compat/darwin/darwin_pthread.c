@@ -53,6 +53,10 @@ struct darwin_pdata {
 	lwpid_t		main_tid;	/* the thread that registered */
 	void		*pthhash;	/* psynch wait queues (darwin_psynch.c) */
 	void		*wq;		/* workqueue (darwin_workq.c) */
+	/* the argv+env strings exec put on the stack (KERN_PROCARGS) */
+	uint64_t	strings;
+	size_t		stringlen;
+	int		argc;
 	/* threads with any of xnu's uthread flags below set */
 	LIST_HEAD(, darwin_tdata) tdata;
 };
@@ -141,6 +145,41 @@ darwin_pdata_drop(struct proc *p)
 		LIST_REMOVE(pd, link);
 	mtx_unlock(&darwin_pmtx);
 	darwin_pdata_free(pd);
+}
+
+/*
+ * Where darwin_copyout_strings put the argument and environment strings of
+ * the new image (after sv_onexec_old dropped the old entry); kept across
+ * fork with the rest, as the child has the same stack.
+ */
+void
+darwin_pdata_set_strings(struct proc *p, uint64_t addr, size_t len, int argc)
+{
+	struct darwin_pdata *pd;
+
+	pd = darwin_pdata_get(p);
+	pd->strings = addr;
+	pd->stringlen = len;
+	pd->argc = argc;
+	mtx_unlock(&darwin_pmtx);
+}
+
+/* Those strings: 0, or ENOENT for a process without them. */
+int
+darwin_pdata_strings(struct proc *p, uint64_t *addr, size_t *len, int *argc)
+{
+	struct darwin_pdata *pd;
+	int error = ENOENT;
+
+	mtx_lock(&darwin_pmtx);
+	if ((pd = darwin_pdata_find(p)) != NULL && pd->stringlen != 0) {
+		*addr = pd->strings;
+		*len = pd->stringlen;
+		*argc = pd->argc;
+		error = 0;
+	}
+	mtx_unlock(&darwin_pmtx);
+	return (error);
 }
 
 /* exec: a new image registers again (sv_onexec_old calls this). */
