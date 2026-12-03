@@ -546,6 +546,7 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(194, darwin_getrlimit, 2, "getrlimit");
 	darwin_sysent_set(195, darwin_setrlimit, 2, "setrlimit");
 	darwin_sysent_set(500, darwin_getentropy, 2, "getentropy");
+	darwin_sysent_set(42, darwin_pipe, 0, "pipe");
 	darwin_sysent_set(169, darwin_csops, 4, "csops");
 	darwin_sysent_set(483, darwin_csrctl, 3, "csrctl");
 	darwin_sysent_set(427, darwin_fsgetpath, 4, "fsgetpath");
@@ -586,6 +587,16 @@ darwin_sysvec_init(void)
 	    "psynch_rw_unlock2");
 	darwin_sysent_set(312, darwin_psynch_cvclrprepost, 7,
 	    "psynch_cvclrprepost");
+	/* darwin_kevent.c */
+	darwin_sysent_set(362, darwin_kqueue, 0, "kqueue");
+	darwin_sysent_set(443, darwin_kqueue, 2, "guarded_kqueue_np");
+	darwin_sysent_set(363, darwin_kevent, 6, "kevent");
+	darwin_sysent_set(369, darwin_kevent64, 7, "kevent64");
+	darwin_sysent_set(374, darwin_kevent_qos, 8, "kevent_qos");
+	darwin_sysent_set(DARWIN_MACH_BASE + 61, darwin_thread_switch, 3,
+	    "thread_switch");
+	darwin_sysent_set(367, darwin_workq_open, 0, "workq_open");
+	darwin_sysent_set(368, darwin_workq_kernreturn, 4, "workq_kernreturn");
 	darwin_sysent_set(360, darwin_bsdthread_create, 5, "bsdthread_create");
 	darwin_sysent_set(361, darwin_bsdthread_terminate, 4,
 	    "bsdthread_terminate");

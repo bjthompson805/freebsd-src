@@ -377,7 +377,7 @@ darwin_cntfrq(void)
 }
 
 uint64_t
-darwin_mach_absolute_time(void)
+darwin_mach_time_now(void)
 {
 	uint64_t t;
 
@@ -413,7 +413,7 @@ void
 clock_absolutetime_interval_to_deadline(uint64_t abs, uint64_t *deadline)
 {
 
-	*deadline = darwin_mach_absolute_time() + abs;
+	*deadline = darwin_mach_time_now() + abs;
 }
 
 uint64_t
@@ -504,7 +504,7 @@ darwin_psynch_block(struct ksyn_wait_queue *kwq, lck_spin_t *lock,
 	int error;
 
 	if (abstime != 0) {
-		now = darwin_mach_absolute_time();
+		now = darwin_mach_time_now();
 		sbt = sbinuptime() + (abstime > now ?
 		    nstosbt(MIN(abs_to_ns(abstime - now),
 		    (uint64_t)INT32_MAX * 1000000000)) : 0);

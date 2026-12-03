@@ -52,6 +52,7 @@ int	darwin_gettimeofday(struct thread *, void *);
 int	darwin_getrlimit(struct thread *, void *);
 int	darwin_setrlimit(struct thread *, void *);
 int	darwin_getentropy(struct thread *, void *);
+int	darwin_pipe(struct thread *, void *);
 int	darwin_csops(struct thread *, void *);
 int	darwin_csrctl(struct thread *, void *);
 int	darwin_fsgetpath(struct thread *, void *);
@@ -76,6 +77,28 @@ void	darwin_cancel_init(void);
 bool	darwin_thread_canceled(struct thread *td);
 void	*darwin_proc_get_pthhash(struct proc *p);
 bool	darwin_proc_set_pthhash(struct proc *p, void *h);
+
+bool	darwin_wq_params(struct proc *p, uint64_t *wqthreadp, int *pthsizep,
+	    uint32_t *tsd_offsetp);
+void	*darwin_proc_get_wq(struct proc *p);
+bool	darwin_proc_set_wq(struct proc *p, void *wq);
+
+/* darwin_kevent.c */
+int	darwin_kqueue(struct thread *, void *);
+int	darwin_kevent(struct thread *, void *);
+int	darwin_kevent64(struct thread *, void *);
+int	darwin_kevent_qos(struct thread *, void *);
+uint64_t darwin_mach_time_now(void);		/* darwin_psynch_glue.c */
+int	darwin_thread_switch(struct thread *, void *);	/* darwin_pthread.c */
+
+/* darwin_workq.c */
+void	darwin_workq_init(void);
+void	darwin_workq_free(void *wq);
+void	darwin_workq_thread_exit(struct thread *td);
+int	darwin_workq_allow_kill(struct thread *td, int enable);
+bool	darwin_workq_kill_denied(struct proc *p, lwpid_t tid);
+int	darwin_workq_open(struct thread *, void *);
+int	darwin_workq_kernreturn(struct thread *, void *);
 
 /* darwin_psynch_glue.c, darwin_psynch.c */
 void	darwin_psynch_init(void);

@@ -18,6 +18,7 @@
 #include <sys/proc.h>
 #include <sys/queue.h>
 #include <sys/mman.h>
+#include <sys/sched.h>
 #include <sys/signalvar.h>
 #include <sys/sleepqueue.h>
 #include <sys/smp.h>
@@ -51,6 +52,7 @@ struct darwin_pdata {
 	uint64_t	sigreturn_token; /* xnu's ps_sigreturn_token */
 	lwpid_t		main_tid;	/* the thread that registered */
 	void		*pthhash;	/* psynch wait queues (darwin_psynch.c) */
+	void		*wq;		/* workqueue (darwin_workq.c) */
 	/* threads with any of xnu's uthread flags below set */
 	LIST_HEAD(, darwin_tdata) tdata;
 };
@@ -116,6 +118,7 @@ darwin_pdata_free(struct darwin_pdata *pd)
 
 	if (pd == NULL)
 		return;
+	darwin_workq_free(pd->wq);
 	while ((tdd = LIST_FIRST(&pd->tdata)) != NULL) {
 		LIST_REMOVE(tdd, link);
 		if (tdd->flags & D_UT_CANCEL)
@@ -173,6 +176,7 @@ darwin_pdata_fork(void *arg __unused, struct proc *p1, struct proc *p2,
 		/* the forking thread is the child's only, main thread */
 		LIST_INIT(&npd->tdata);
 		npd->pthhash = NULL;	/* a fresh psynch hash, as xnu */
+		npd->wq = NULL;		/* and no workqueue until workq_open */
 		npd->main_tid = FIRST_THREAD_IN_PROC(p2) != NULL ?
 		    FIRST_THREAD_IN_PROC(p2)->td_tid : 0;
 		LIST_INSERT_HEAD(PHASH(p2), npd, link);
@@ -228,16 +232,19 @@ struct darwin_pthread_registration_data {
 } __packed;
 
 #define	MAX_PTHREAD_SIZE		(64 * 1024)
+#define	PTHREAD_FEATURE_DISPATCHFUNC	0x01
 #define	PTHREAD_FEATURE_FINEPRIO	0x02
 #define	PTHREAD_FEATURE_BSDTHREADCTL	0x04
 #define	PTHREAD_FEATURE_SETSELF		0x08
 #define	PTHREAD_FEATURE_QOS_MAINTENANCE	0x10
 #define	PTHREAD_FEATURE_QOS_DEFAULT	0x40000000
 /*
- * xnu reports PTHREAD_FEATURE_SUPPORTED, which also has DISPATCHFUNC,
- * KEVENT and WORKLOOP: those promise workqueue support, added with it.
+ * xnu reports PTHREAD_FEATURE_SUPPORTED, which also has KEVENT and
+ * WORKLOOP: kevent and workloop workqueue threads aren't given out here
+ * (darwin_workq.c).
  */
-#define	DARWIN_PTHREAD_FEATURES	(PTHREAD_FEATURE_FINEPRIO |		\
+#define	DARWIN_PTHREAD_FEATURES	(PTHREAD_FEATURE_DISPATCHFUNC |		\
+	PTHREAD_FEATURE_FINEPRIO |					\
 	PTHREAD_FEATURE_BSDTHREADCTL | PTHREAD_FEATURE_SETSELF |	\
 	PTHREAD_FEATURE_QOS_MAINTENANCE | PTHREAD_FEATURE_QOS_DEFAULT)
 
@@ -349,9 +356,10 @@ darwin_bsdthread_ctl(struct thread *td, void *argp)
 	case BSDTHREAD_CTL_QOS_OVERRIDE_DISPATCH:
 	case BSDTHREAD_CTL_QOS_DISPATCH_ASYNCHRONOUS_OVERRIDE_ADD:
 	case BSDTHREAD_CTL_QOS_DISPATCH_ASYNCHRONOUS_OVERRIDE_RESET:
-	/* no workqueue threads yet, so nothing blocks their signals */
-	case BSDTHREAD_CTL_WORKQ_ALLOW_KILL:
 		return (0);
+	case BSDTHREAD_CTL_WORKQ_ALLOW_KILL:
+		/* xnu: EINVAL unless a workqueue thread */
+		return (darwin_workq_allow_kill(td, (int)a[1]));
 	case BSDTHREAD_CTL_GET_QOS:
 		return (0);		/* unspecified */
 	case BSDTHREAD_CTL_QOS_MAX_PARALLELISM:
@@ -487,6 +495,60 @@ darwin_semwait_signal(struct thread *td, void *argp)
 	default:
 		return (EINVAL);
 	}
+}
+
+/*
+ * What the workqueue needs from bsdthread_register: false if the process
+ * didn't register (xnu: P_LREGISTER).  Any out pointer may be NULL.
+ */
+bool
+darwin_wq_params(struct proc *p, uint64_t *wqthreadp, int *pthsizep,
+    uint32_t *tsd_offsetp)
+{
+	struct darwin_pdata *pd;
+	bool r = false;
+
+	mtx_lock(&darwin_pmtx);
+	if ((pd = darwin_pdata_find(p)) != NULL && pd->registered) {
+		if (wqthreadp != NULL)
+			*wqthreadp = pd->wqthread;
+		if (pthsizep != NULL)
+			*pthsizep = pd->pthsize;
+		if (tsd_offsetp != NULL)
+			*tsd_offsetp = pd->tsd_offset;
+		r = true;
+	}
+	mtx_unlock(&darwin_pmtx);
+	return (r);
+}
+
+void *
+darwin_proc_get_wq(struct proc *p)
+{
+	struct darwin_pdata *pd;
+	void *wq = NULL;
+
+	mtx_lock(&darwin_pmtx);
+	if ((pd = darwin_pdata_find(p)) != NULL)
+		wq = pd->wq;
+	mtx_unlock(&darwin_pmtx);
+	return (wq);
+}
+
+/* Install it if there is none yet (false: the caller's wasn't taken). */
+bool
+darwin_proc_set_wq(struct proc *p, void *wq)
+{
+	struct darwin_pdata *pd;
+	bool set = false;
+
+	pd = darwin_pdata_get(p);
+	if (pd->wq == NULL) {
+		pd->wq = wq;
+		set = true;
+	}
+	mtx_unlock(&darwin_pmtx);
+	return (set);
 }
 
 /* The process's psynch hash (xnu: proc_get/set_pthhash). */
@@ -770,6 +832,7 @@ darwin_bsdthread_terminate(struct thread *td, void *argp)
 		(void)mach_darwin_port_deallocate(port);
 
 	darwin_psynch_thread_exit(td);
+	darwin_workq_thread_exit(td);
 	umtx_thread_exit(td);
 	if (kern_thr_exit(td) == 0)
 		exit1(td, 0, 0);	/* the last thread */
@@ -803,6 +866,11 @@ darwin_pthread_kill(struct thread *td, void *argp)
 	if (darwin_tdata_flags(ttd->td_proc, tid) & D_UT_NO_SIGMASK) {
 		PROC_UNLOCK(ttd->td_proc);
 		return (ESRCH);
+	}
+	/* xnu: a workqueue thread only if it allowed it */
+	if (darwin_workq_kill_denied(ttd->td_proc, tid)) {
+		PROC_UNLOCK(ttd->td_proc);
+		return (ENOTSUP);
 	}
 	error = p_cansignal(td, ttd->td_proc, sig);
 	if (error == 0 && sig != 0) {
@@ -975,4 +1043,52 @@ darwin_pthread_canceled(struct thread *td, void *argp)
 	}
 	mtx_unlock(&darwin_pmtx);
 	return (error);
+}
+
+/* osfmk/mach/thread_switch.h */
+#define	SWITCH_OPTION_NONE			0
+#define	SWITCH_OPTION_DEPRESS			1
+#define	SWITCH_OPTION_WAIT			2
+#define	SWITCH_OPTION_DISPATCH_CONTENTION	3
+#define	SWITCH_OPTION_OSLOCK_DEPRESS		4
+#define	SWITCH_OPTION_OSLOCK_WAIT		5
+
+/*
+ * thread_switch(thread_name, option, option_time), Mach trap -61, as
+ * xnu's osfmk/kern/syscall_subr.c: the WAIT options block for option_time
+ * (ms; us for DISPATCH_CONTENTION), interruptibly; the others yield.
+ * FreeBSD can't hand the CPU to the named thread, and the DEPRESS options
+ * yield instead of lowering the priority for option_time (this port's
+ * choice; mach.ko's thread_switch lowers it for good).
+ */
+int
+darwin_thread_switch(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	int option = (int)a[1];
+	uint32_t t = (uint32_t)a[2];
+	sbintime_t sbt;
+
+	switch (option) {
+	case SWITCH_OPTION_NONE:
+	case SWITCH_OPTION_DEPRESS:
+	case SWITCH_OPTION_OSLOCK_DEPRESS:
+		sched_relinquish(td);
+		break;
+	case SWITCH_OPTION_WAIT:
+	case SWITCH_OPTION_OSLOCK_WAIT:
+	case SWITCH_OPTION_DISPATCH_CONTENTION:
+		sbt = option == SWITCH_OPTION_DISPATCH_CONTENTION ?
+		    ustosbt(t) : mstosbt(t);
+		if (sbt == 0)
+			sched_relinquish(td);
+		else
+			(void)tsleep_sbt(&sbt, PCATCH, "thrswt", sbt, 0, 0);
+		break;
+	default:
+		td->td_retval[0] = 4;		/* KERN_INVALID_ARGUMENT */
+		return (0);
+	}
+	td->td_retval[0] = 0;			/* KERN_SUCCESS */
+	return (0);
 }

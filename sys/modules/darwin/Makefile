@@ -3,6 +3,7 @@
 KMOD=	darwin
 SRCS=	darwin_commpage.c \
 	darwin_file.c \
+	darwin_kevent.c \
 	darwin_proc.c \
 	darwin_psynch.c \
 	darwin_psynch_glue.c \
@@ -10,6 +11,7 @@ SRCS=	darwin_commpage.c \
 	darwin_signal.c \
 	darwin_sysvec.c \
 	darwin_ulock.c \
+	darwin_workq.c \
 	imgact_macho.c \
 	vnode_if.h
 

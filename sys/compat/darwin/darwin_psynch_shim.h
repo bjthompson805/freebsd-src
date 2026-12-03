@@ -181,7 +181,7 @@ zone_t	darwin_psynch_zinit(size_t size, const char *name);
 #define	M_PCB			M_DARWIN_PSYNCH
 
 /* Time: Mach absolute time is the arm64 virtual counter. */
-uint64_t darwin_mach_absolute_time(void);
+uint64_t darwin_mach_time_now(void);
 void	nanoseconds_to_absolutetime(uint64_t ns, uint64_t *abs);
 void	clock_absolutetime_interval_to_deadline(uint64_t abs,
 	    uint64_t *deadline);

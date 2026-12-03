@@ -514,6 +514,19 @@ darwin_setrlimit(struct thread *td, void *argp)
 
 /* ---- startup calls ---- */
 
+/* pipe() (42): as xnu, the two descriptors come back in x0 and x1. */
+int
+darwin_pipe(struct thread *td, void *argp __unused)
+{
+	int fildes[2], error;
+
+	if ((error = kern_pipe(td, fildes, 0, NULL, NULL)) != 0)
+		return (error);
+	td->td_retval[0] = fildes[0];
+	td->td_retval[1] = fildes[1];
+	return (0);
+}
+
 /* getentropy(buf, size): at most 256 bytes, all or nothing. */
 int
 darwin_getentropy(struct thread *td, void *argp)
