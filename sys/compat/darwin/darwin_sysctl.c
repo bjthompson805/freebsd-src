@@ -494,6 +494,11 @@ darwin_sysctl(struct thread *td, void *argp)
 	if ((e = darwin_sysctl_bymib(name, n)) != NULL)
 		return (darwin_sysctl_answer(td, e, (void *)a[2],
 		    (void *)a[3], (void *)a[4]));
+	/* Darwin CTL_NET (4), PF_ROUTE (17) */
+	if (n == 6 && name[0] == 4 && name[1] == 17 &&
+	    (i = darwin_sysctl_route(td, name, n, (void *)a[2],
+	    (void *)a[3], (void *)a[4])) != ENOENT)
+		return (i);
 	buf[0] = '\0';
 	for (i = 0; i < n; i++)
 		snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), "%s%d",

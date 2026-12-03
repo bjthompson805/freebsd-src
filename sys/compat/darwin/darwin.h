@@ -98,6 +98,10 @@ int	darwin_fstat64_extended(struct thread *, void *);
 int	darwin_gettid(struct thread *, void *);
 int	darwin_pselect(struct thread *, void *);
 
+/* darwin_route.c */
+int	darwin_sysctl_route(struct thread *, const int *, u_int, void *,
+	    void *, void *);
+
 /* darwin_xattr.c */
 int	darwin_getxattr(struct thread *, void *);
 int	darwin_fgetxattr(struct thread *, void *);
