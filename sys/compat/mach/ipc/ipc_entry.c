@@ -966,7 +966,7 @@ ipc_entry_exec_hook(void *arg __unused, struct proc *p,
 	thread_t thread;
 	bool to_linux;
 
-	to_linux = (imgp->sysent->sv_flags & SV_ABI_MASK) != SV_ABI_FREEBSD;
+	to_linux = !MACH_ABI_NATIVE(imgp->sysent->sv_flags & SV_ABI_MASK);
 
 	task = mach_proc_task(p);
 	if (task != TASK_NULL) {

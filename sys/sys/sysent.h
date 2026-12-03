@@ -184,6 +184,7 @@ struct sysentvec {
 /* same as ELFOSABI_XXX, to prevent header pollution */
 #define	SV_ABI_LINUX	3
 #define	SV_ABI_FREEBSD 	9
+#define	SV_ABI_DARWIN	200	/* Mach-O (compat/darwin); no ELFOSABI value */
 #define	SV_ABI_UNDEF	255
 
 /* sv_coredump flags */

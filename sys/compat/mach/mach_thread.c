@@ -255,7 +255,7 @@ mach_td_native(struct thread *td)
 	struct proc *p;
 
 	p = td->td_proc;
-	return (SV_PROC_ABI(p) == SV_ABI_FREEBSD ||
+	return (MACH_ABI_NATIVE(SV_PROC_ABI(p)) ||
 	    (p->p_flag & P_SYSTEM) != 0);
 }
 

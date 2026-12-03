@@ -1199,7 +1199,7 @@ task_t
 mach_proc_task(struct proc *p)
 {
 
-	if (p->p_machdata == NULL || SV_PROC_ABI(p) != SV_ABI_FREEBSD)
+	if (p->p_machdata == NULL || !MACH_ABI_NATIVE(SV_PROC_ABI(p)))
 		return (TASK_NULL);
 	return ((task_t)p->p_machdata);
 }
@@ -1530,7 +1530,7 @@ mach_task_fork_bsport(void *arg __unused, struct proc *p1, struct proc *p2,
 	 * A Linux parent's child gets its p_emuldata from linux_proc_init()
 	 * after this hook returns; the dead task is orphaned.
 	 */
-	if (SV_PROC_ABI(p1) != SV_ABI_FREEBSD) {
+	if (!MACH_ABI_NATIVE(SV_PROC_ABI(p1))) {
 		mach_task_orphan(p2);
 		return;
 	}

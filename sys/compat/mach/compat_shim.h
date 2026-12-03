@@ -50,6 +50,14 @@
 #define	td_machdata	td_emuldata
 
 /*
+ * m5: ABIs whose processes own those slots for Mach state. Darwin
+ * (compat/darwin, darwin.ko) keeps nothing of its own in them and is the
+ * ABI Mach IPC exists for; only the Linuxulator's processes are excluded.
+ */
+#define	MACH_ABI_NATIVE(abi)	\
+	((abi) == SV_ABI_FREEBSD || (abi) == SV_ABI_DARWIN)
+
+/*
  * Apple-shape syscalls referenced from proc_info.c. ravynOS generates
  * the struct *_args containers and sys_* prototypes from a syscalls
  * master file that we don't have on stock FreeBSD. We declare the
