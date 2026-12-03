@@ -112,62 +112,6 @@ darwin_terminate_with_payload(struct thread *td, void *argp)
 	return (error);
 }
 
-/*
- * sysctl(name, namelen, old, oldlenp, new, newlen): Darwin's numeric MIBs
- * differ from FreeBSD's; translated ones are added as programs need them.
- * (sysctlbyname is syscall 274, which maps to FreeBSD's directly.)
- */
-#define	D_CTL_KERN		1
-#define	D_KERN_USRSTACK64	59	/* xnu bsd/sys/sysctl.h */
-
-/* A read-only value: as sysctl(3), a NULL oldp asks for the size. */
-static int
-darwin_sysctl_out(void *oldp, void *oldlenp, const void *val, size_t len)
-{
-	size_t ulen;
-	int error;
-
-	if (oldlenp == NULL)
-		return (oldp == NULL ? 0 : EINVAL);
-	if (oldp != NULL) {
-		if ((error = copyin(oldlenp, &ulen, sizeof(ulen))) != 0)
-			return (error);
-		if (ulen < len)
-			return (ENOMEM);
-		if ((error = copyout(val, oldp, len)) != 0)
-			return (error);
-	}
-	return (copyout(&len, oldlenp, sizeof(len)));
-}
-
-int
-darwin_sysctl(struct thread *td, void *argp)
-{
-	register_t *a = argp;
-	int name[12], i, n = (int)a[1];
-	char buf[96];
-
-	if (n < 1 || n > (int)nitems(name) ||
-	    copyin((void *)a[0], name, n * sizeof(int)) != 0)
-		return (EINVAL);
-	if (n == 2 && name[0] == D_CTL_KERN && name[1] == D_KERN_USRSTACK64) {
-		uint64_t top;
-
-		if (a[4] != 0)
-			return (EPERM);
-		top = td->td_proc->p_vmspace->vm_stacktop;
-		return (darwin_sysctl_out((void *)a[2], (void *)a[3], &top,
-		    sizeof(top)));
-	}
-	buf[0] = '\0';
-	for (i = 0; i < n; i++)
-		snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), "%s%d",
-		    i ? "." : "", name[i]);
-	DARWIN_DPRINTF("pid %d: sysctl {%s} not translated\n",
-	    td->td_proc->p_pid, buf);
-	return (ENOENT);
-}
-
 /* ---- proc_info(callnum, pid, flavor, arg, buffer, buffersize) ---- */
 
 #define	D_PROC_INFO_CALL_PIDINFO	2

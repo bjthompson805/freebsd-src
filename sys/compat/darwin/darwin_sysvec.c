@@ -453,7 +453,6 @@ static const struct {
 	{ 90,	SYS_dup2,	"dup2" },
 	{ 153,	SYS_pread,	"pread" },
 	{ 199,	SYS_lseek,	"lseek" },
-	{ 274,	SYS___sysctlbyname, "sysctlbyname" },
 	{ 327,	SYS_issetugid,	"issetugid" },
 	{ 396,	SYS_read,	"read_nocancel" },
 	{ 397,	SYS_write,	"write_nocancel" },
@@ -559,7 +558,9 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(521, darwin_abort_with_payload, 6,
 	    "abort_with_payload");
 	darwin_sysent_set(336, darwin_proc_info, 6, "proc_info");
+	/* darwin_sysctl.c */
 	darwin_sysent_set(202, darwin_sysctl, 6, "sysctl");
+	darwin_sysent_set(274, darwin_sysctlbyname, 6, "sysctlbyname");
 	/* darwin_pthread.c */
 	darwin_sysent_set(366, darwin_bsdthread_register, 6,
 	    "bsdthread_register");

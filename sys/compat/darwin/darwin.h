@@ -168,7 +168,9 @@ int	darwin_sigprocmask(struct thread *, void *);
 int	darwin_abort_with_payload(struct thread *, void *);
 int	darwin_terminate_with_payload(struct thread *, void *);
 int	darwin_proc_info(struct thread *, void *);
+/* darwin_sysctl.c */
 int	darwin_sysctl(struct thread *, void *);
+int	darwin_sysctlbyname(struct thread *, void *);
 int	darwin_mach_vm_allocate(struct thread *, void *);
 int	darwin_mach_vm_deallocate(struct thread *, void *);
 int	darwin_mach_vm_map(struct thread *, void *);
