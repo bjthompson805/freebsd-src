@@ -12,6 +12,8 @@ SRCS=	linux_compat.c \
 	linux_fpu.c \
 	linux_hrtimer.c \
 	linux_idr.c \
+	linux_font.c \
+	linux_kmsg_dump.c \
 	linux_interrupt.c \
 	linux_i2c.c \
 	linux_i2cbb.c \

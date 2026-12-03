@@ -46,10 +46,24 @@ struct kmsg_dumper {
 	bool registered;
 };
 
+/*
+ * linux_kmsg_dump.c: dumpers are called on a FreeBSD panic (from
+ * shutdown_pre_sync, after vpanic has printed the message and backtrace)
+ * with KMSG_DUMP_PANIC and panicstr; the kernel message buffer is
+ * FreeBSD's msgbuf.
+ */
+void	linux_kmsg_dump_desc(enum kmsg_dump_reason, const char *);
+bool	linux_kmsg_dump_get_buffer(struct kmsg_dump_iter *, bool, char *,
+	    size_t, size_t *);
+void	linux_kmsg_dump_rewind(struct kmsg_dump_iter *);
+int	linux_kmsg_dump_register(struct kmsg_dumper *);
+int	linux_kmsg_dump_unregister(struct kmsg_dumper *);
+const char *linux_kmsg_dump_reason_str(enum kmsg_dump_reason);
+
 static inline void
 kmsg_dump(enum kmsg_dump_reason reason)
 {
-	pr_debug("TODO");
+	linux_kmsg_dump_desc(reason, NULL);
 }
 
 static inline bool
@@ -65,38 +79,30 @@ static inline bool
 kmsg_dump_get_buffer(struct kmsg_dump_iter *iter, bool syslog,
     char *buf, size_t size, size_t *len)
 {
-	pr_debug("TODO");
-
-	return (false);
+	return (linux_kmsg_dump_get_buffer(iter, syslog, buf, size, len));
 }
 
 static inline void
 kmsg_dump_rewind(struct kmsg_dump_iter *iter)
 {
-	pr_debug("TODO");
+	linux_kmsg_dump_rewind(iter);
 }
 
 static inline int
 kmsg_dump_register(struct kmsg_dumper *dumper)
 {
-	pr_debug("TODO");
-
-	return (-EINVAL);
+	return (linux_kmsg_dump_register(dumper));
 }
 
 static inline int
 kmsg_dump_unregister(struct kmsg_dumper *dumper)
 {
-	pr_debug("TODO");
-
-	return (-EINVAL);
+	return (linux_kmsg_dump_unregister(dumper));
 }
 
 static inline const char *
 kmsg_dump_reason_str(enum kmsg_dump_reason reason)
 {
-	pr_debug("TODO");
-
-	return ("Unknown");
+	return (linux_kmsg_dump_reason_str(reason));
 }
 #endif
