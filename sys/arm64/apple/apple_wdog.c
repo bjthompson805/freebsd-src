@@ -164,8 +164,13 @@ apple_wdog_attach(device_t dev)
 
 	mtx_init(&sc->mtx, "Apple Watchdog", "apple_wdog", MTX_DEF);
 	EVENTHANDLER_REGISTER(watchdog_list, apple_wdog_watchdog_fn, sc, 0);
+	/*
+	 * After shutdown_panic (SHUTDOWN_PRI_LAST + 100, kern_shutdown.c):
+	 * at SHUTDOWN_PRI_LAST the reset ran first and a panic rebooted at
+	 * once, whatever kern.panic_reboot_wait_time said.
+	 */
 	EVENTHANDLER_REGISTER(shutdown_final, apple_wdog_reboot_system, sc,
-	    SHUTDOWN_PRI_LAST);
+	    SHUTDOWN_PRI_LAST + 150);
 
 	/* Reset the watchdog timers. */
 	WRITE(sc, APPLE_WDOG_WD0_CNTL, 0);
