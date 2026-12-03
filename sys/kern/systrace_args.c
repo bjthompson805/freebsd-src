@@ -3545,6 +3545,246 @@ systrace_args(int sysnum, void *params, uint64_t *uarg, int *n_args)
 		*n_args = 5;
 		break;
 	}
+	/* lkmnosys */
+	case 603: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 604: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 605: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 606: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 607: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 608: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 609: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 610: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 611: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 612: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 613: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 614: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 615: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 616: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 617: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 618: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 619: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 620: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 621: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 622: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 623: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 624: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 625: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 626: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 627: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 628: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 629: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 630: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 631: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 632: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 633: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 634: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 635: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 636: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 637: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 638: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 639: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 640: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 641: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 642: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 643: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 644: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 645: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 646: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 647: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 648: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 649: {
+		*n_args = 0;
+		break;
+	}
+	/* lkmnosys */
+	case 650: {
+		*n_args = 0;
+		break;
+	}
 	default:
 		*n_args = 0;
 		break;
@@ -9492,6 +9732,150 @@ systrace_entry_setargdesc(int sysnum, int ndx, char *desc, size_t descsz)
 			break;
 		};
 		break;
+	/* lkmnosys */
+	case 603:
+		break;
+	/* lkmnosys */
+	case 604:
+		break;
+	/* lkmnosys */
+	case 605:
+		break;
+	/* lkmnosys */
+	case 606:
+		break;
+	/* lkmnosys */
+	case 607:
+		break;
+	/* lkmnosys */
+	case 608:
+		break;
+	/* lkmnosys */
+	case 609:
+		break;
+	/* lkmnosys */
+	case 610:
+		break;
+	/* lkmnosys */
+	case 611:
+		break;
+	/* lkmnosys */
+	case 612:
+		break;
+	/* lkmnosys */
+	case 613:
+		break;
+	/* lkmnosys */
+	case 614:
+		break;
+	/* lkmnosys */
+	case 615:
+		break;
+	/* lkmnosys */
+	case 616:
+		break;
+	/* lkmnosys */
+	case 617:
+		break;
+	/* lkmnosys */
+	case 618:
+		break;
+	/* lkmnosys */
+	case 619:
+		break;
+	/* lkmnosys */
+	case 620:
+		break;
+	/* lkmnosys */
+	case 621:
+		break;
+	/* lkmnosys */
+	case 622:
+		break;
+	/* lkmnosys */
+	case 623:
+		break;
+	/* lkmnosys */
+	case 624:
+		break;
+	/* lkmnosys */
+	case 625:
+		break;
+	/* lkmnosys */
+	case 626:
+		break;
+	/* lkmnosys */
+	case 627:
+		break;
+	/* lkmnosys */
+	case 628:
+		break;
+	/* lkmnosys */
+	case 629:
+		break;
+	/* lkmnosys */
+	case 630:
+		break;
+	/* lkmnosys */
+	case 631:
+		break;
+	/* lkmnosys */
+	case 632:
+		break;
+	/* lkmnosys */
+	case 633:
+		break;
+	/* lkmnosys */
+	case 634:
+		break;
+	/* lkmnosys */
+	case 635:
+		break;
+	/* lkmnosys */
+	case 636:
+		break;
+	/* lkmnosys */
+	case 637:
+		break;
+	/* lkmnosys */
+	case 638:
+		break;
+	/* lkmnosys */
+	case 639:
+		break;
+	/* lkmnosys */
+	case 640:
+		break;
+	/* lkmnosys */
+	case 641:
+		break;
+	/* lkmnosys */
+	case 642:
+		break;
+	/* lkmnosys */
+	case 643:
+		break;
+	/* lkmnosys */
+	case 644:
+		break;
+	/* lkmnosys */
+	case 645:
+		break;
+	/* lkmnosys */
+	case 646:
+		break;
+	/* lkmnosys */
+	case 647:
+		break;
+	/* lkmnosys */
+	case 648:
+		break;
+	/* lkmnosys */
+	case 649:
+		break;
+	/* lkmnosys */
+	case 650:
+		break;
 	default:
 		break;
 	};
@@ -11515,6 +11899,102 @@ systrace_return_setargdesc(int sysnum, int ndx, char *desc, size_t descsz)
 		if (ndx == 0 || ndx == 1)
 			p = "int";
 		break;
+	/* lkmnosys */
+	case 603:
+	/* lkmnosys */
+	case 604:
+	/* lkmnosys */
+	case 605:
+	/* lkmnosys */
+	case 606:
+	/* lkmnosys */
+	case 607:
+	/* lkmnosys */
+	case 608:
+	/* lkmnosys */
+	case 609:
+	/* lkmnosys */
+	case 610:
+	/* lkmnosys */
+	case 611:
+	/* lkmnosys */
+	case 612:
+	/* lkmnosys */
+	case 613:
+	/* lkmnosys */
+	case 614:
+	/* lkmnosys */
+	case 615:
+	/* lkmnosys */
+	case 616:
+	/* lkmnosys */
+	case 617:
+	/* lkmnosys */
+	case 618:
+	/* lkmnosys */
+	case 619:
+	/* lkmnosys */
+	case 620:
+	/* lkmnosys */
+	case 621:
+	/* lkmnosys */
+	case 622:
+	/* lkmnosys */
+	case 623:
+	/* lkmnosys */
+	case 624:
+	/* lkmnosys */
+	case 625:
+	/* lkmnosys */
+	case 626:
+	/* lkmnosys */
+	case 627:
+	/* lkmnosys */
+	case 628:
+	/* lkmnosys */
+	case 629:
+	/* lkmnosys */
+	case 630:
+	/* lkmnosys */
+	case 631:
+	/* lkmnosys */
+	case 632:
+	/* lkmnosys */
+	case 633:
+	/* lkmnosys */
+	case 634:
+	/* lkmnosys */
+	case 635:
+	/* lkmnosys */
+	case 636:
+	/* lkmnosys */
+	case 637:
+	/* lkmnosys */
+	case 638:
+	/* lkmnosys */
+	case 639:
+	/* lkmnosys */
+	case 640:
+	/* lkmnosys */
+	case 641:
+	/* lkmnosys */
+	case 642:
+	/* lkmnosys */
+	case 643:
+	/* lkmnosys */
+	case 644:
+	/* lkmnosys */
+	case 645:
+	/* lkmnosys */
+	case 646:
+	/* lkmnosys */
+	case 647:
+	/* lkmnosys */
+	case 648:
+	/* lkmnosys */
+	case 649:
+	/* lkmnosys */
+	case 650:
 	default:
 		break;
 	};
