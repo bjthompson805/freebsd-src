@@ -172,7 +172,10 @@ typedef int kern_return_t;
 		 * object.
 		 */
 
-/*	KERN_ALREADY_IN_SET		11	obsolete */
+#define KERN_ALREADY_IN_SET		11
+		/* The receive right is already a member of the port set
+		 * (mach_port_insert_member; Apple's kern_return.h).
+		 */
 
 #define KERN_NOT_IN_SET			12
 		/* The receive right is not a member of a port set.
@@ -355,6 +358,12 @@ typedef int kern_return_t;
 
 #define	KERN_OPERATION_TIMED_OUT        49
 		/* Some thread-oriented operation (semaphore_wait) timed out
+		 */
+
+#define	KERN_DENIED			53
+		/* The requested action is not permitted (Apple's
+		 * kern_return.h; mach_port_construct's
+		 * MPO_TG_BLOCK_TRACKING outside the window server).
 		 */
 
 #define	KERN_RETURN_MAX			0x100

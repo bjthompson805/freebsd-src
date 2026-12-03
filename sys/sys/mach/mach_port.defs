@@ -135,23 +135,30 @@ routine mach_port_allocate(
 		right		: mach_port_right_t;
 	out	name		: mach_port_name_t);
 
+/*
+ * 3205-3215 are in Apple's order (xnu osfmk/mach/mach_port.defs, as the
+ * macOS SDK's and Darling's libsystem stubs number them). NextBSD had
+ * deallocate, insert_right, extract_right, mod_refs, move_member, destroy,
+ * get_refs, peek, set_mscount, get_set_status, request_notification: a
+ * Darwin client's mach_port_destroy (3205) reached deallocate.
+ */
+
 /* 3205 */
-routine mach_port_deallocate(
+routine mach_port_destroy(
 		task		: ipc_space_t;
 		name		: mach_port_name_t);
 
 /* 3206 */
-routine mach_port_insert_right(
+routine mach_port_deallocate(
 		task		: ipc_space_t;
-		name		: mach_port_name_t;
-		poly		: mach_port_poly_t);
+		name		: mach_port_name_t);
 
 /* 3207 */
-routine mach_port_extract_right(
+routine mach_port_get_refs(
 		task		: ipc_space_t;
 		name		: mach_port_name_t;
-		msgt_name	: mach_msg_type_name_t;
-	out	poly		: mach_port_poly_t);
+		right		: mach_port_right_t;
+	out	refs		: mach_port_urefs_t);
 
 /* 3208 */
 routine mach_port_mod_refs(
@@ -161,24 +168,6 @@ routine mach_port_mod_refs(
 		delta		: mach_port_delta_t);
 
 /* 3209 */
-routine mach_port_move_member(
-		task		: ipc_space_t;
-		member		: mach_port_name_t;
-		after		: mach_port_name_t);
-
-/* 3210 */
-routine mach_port_destroy(
-		task		: ipc_space_t;
-		name		: mach_port_name_t);
-
-/* 3211 */
-routine mach_port_get_refs(
-		task		: ipc_space_t;
-		name		: mach_port_name_t;
-		right		: mach_port_right_t;
-	out	refs		: mach_port_urefs_t);
-
-/* 3212 */
 routine mach_port_peek(
 		task		: ipc_space_t;
 		name		: mach_port_name_t;
@@ -188,20 +177,26 @@ routine mach_port_peek(
  out		msg_idp		: mach_msg_id_t;
  out		trailer_infop	: mach_msg_trailer_info_t, CountInOut);
 
-/* 3213 */
+/* 3210 */
 routine mach_port_set_mscount(
 		task		: ipc_space_t;
 		name		: mach_port_name_t;
 		mscount		: mach_port_mscount_t);
 
-/* 3214 */
+/* 3211 */
 routine
 mach_port_get_set_status(
 		task		: ipc_space_t;
 		name		: mach_port_name_t;
 	out	members		: mach_port_name_array_t);
 
-/* 3215 */
+/* 3212 */
+routine mach_port_move_member(
+		task		: ipc_space_t;
+		member		: mach_port_name_t;
+		after		: mach_port_name_t);
+
+/* 3213 */
 routine mach_port_request_notification(
 		task		: ipc_space_t;
 		name		: mach_port_name_t;
@@ -209,6 +204,19 @@ routine mach_port_request_notification(
 		sync		: mach_port_mscount_t;
 		notify		: mach_port_send_once_t;
 	out	previous	: mach_port_move_send_once_t);
+
+/* 3214 */
+routine mach_port_insert_right(
+		task		: ipc_space_t;
+		name		: mach_port_name_t;
+		poly		: mach_port_poly_t);
+
+/* 3215 */
+routine mach_port_extract_right(
+		task		: ipc_space_t;
+		name		: mach_port_name_t;
+		msgt_name	: mach_msg_type_name_t;
+	out	poly		: mach_port_poly_t);
 
 /* 3216 */
 routine mach_port_set_seqno(

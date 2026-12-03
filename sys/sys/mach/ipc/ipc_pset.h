@@ -98,6 +98,20 @@
 #include <mach_kdb.h>
 #endif
 
+/*
+ * One port's membership in one port set. A port can be in any number of
+ * sets, as in xnu (its waitq linked into each set's waitq_set): the record
+ * is on the port's ip_psets and on the set's ips_ports. Both lists change
+ * only with the port and the set locked, port first. Each record holds a
+ * reference on its set.
+ */
+struct ipc_pset_member {
+	TAILQ_ENTRY(ipc_pset_member)	ipm_port_link;	/* port->ip_psets */
+	TAILQ_ENTRY(ipc_pset_member)	ipm_pset_link;	/* pset->ips_ports */
+	struct ipc_port			*ipm_port;
+	struct ipc_pset			*ipm_pset;
+};
+
 typedef struct ipc_pset {
 
 	/*
@@ -109,7 +123,7 @@ typedef struct ipc_pset {
 	mach_port_name_t		ips_local_name;
 	struct knlist			ips_note;
 	struct sx				ips_note_lock;
-	TAILQ_HEAD(_ips_ports, ipc_port) ips_ports;
+	TAILQ_HEAD(, ipc_pset_member) ips_ports;	/* the members */
 } *ipc_pset_t;
 
 #define ips_object		pset_comm.rcd_comm.icd_object
@@ -141,16 +155,47 @@ extern kern_return_t ipc_pset_alloc_name(
 	mach_port_name_t	name,
 	ipc_pset_t	*psetp);
 
-/* Remove a port from a port set */
-extern void ipc_pset_remove(
+/* A membership record, allocated before any lock is taken (may sleep) */
+extern struct ipc_pset_member *ipc_pset_member_alloc(void);
+extern void ipc_pset_member_free(
+	struct ipc_pset_member	*member);
+
+/* Whether a port is in a set (port locked) */
+extern boolean_t ipc_pset_member_of(
 	ipc_pset_t	pset,
 	ipc_port_t	port);
 
-/* Remove a port from its current port set to the specified port set */
+/* Remove a port from one port set (both locked); FALSE if not a member */
+extern boolean_t ipc_pset_remove(
+	ipc_pset_t	pset,
+	ipc_port_t	port);
+
+/* Remove a port from every set but keep (port locked); how many */
+extern int ipc_pset_remove_all(
+	ipc_port_t	port,
+	ipc_pset_t	keep);
+
+/*
+ * mach_port_move_member: the port ends up in nset alone, or in no set when
+ * nset is IPS_NULL. The space is read-locked on entry and unlocked on
+ * return; member is used or freed.
+ */
 extern kern_return_t ipc_pset_move(
 	ipc_space_t	space,
 	ipc_port_t	port,
-	ipc_pset_t	nset);
+	ipc_pset_t	nset,
+	struct ipc_pset_member	*member);
+
+/* mach_port_insert_member / mach_port_extract_member; same conventions */
+extern kern_return_t ipc_pset_insert(
+	ipc_space_t	space,
+	ipc_port_t	port,
+	ipc_pset_t	pset,
+	struct ipc_pset_member	*member);
+extern kern_return_t ipc_pset_extract(
+	ipc_space_t	space,
+	ipc_port_t	port,
+	ipc_pset_t	pset);
 
 /* Destroy a port_set */
 extern void ipc_pset_destroy(

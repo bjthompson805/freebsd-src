@@ -136,74 +136,6 @@ kern_return_t _kernelrpc_mach_port_allocate
 	mach_port_name_t *name
 );
 
-/* Routine mach_port_deallocate */
-#ifdef	mig_external
-mig_external
-#else
-extern
-#endif	/* mig_external */
-kern_return_t _kernelrpc_mach_port_deallocate
-(
-	ipc_space_t task,
-	mach_port_name_t name
-);
-
-/* Routine mach_port_insert_right */
-#ifdef	mig_external
-mig_external
-#else
-extern
-#endif	/* mig_external */
-kern_return_t _kernelrpc_mach_port_insert_right
-(
-	ipc_space_t task,
-	mach_port_name_t name,
-	mach_port_t poly,
-	mach_msg_type_name_t polyPoly
-);
-
-/* Routine mach_port_extract_right */
-#ifdef	mig_external
-mig_external
-#else
-extern
-#endif	/* mig_external */
-kern_return_t _kernelrpc_mach_port_extract_right
-(
-	ipc_space_t task,
-	mach_port_name_t name,
-	mach_msg_type_name_t msgt_name,
-	mach_port_t *poly,
-	mach_msg_type_name_t *polyPoly
-);
-
-/* Routine mach_port_mod_refs */
-#ifdef	mig_external
-mig_external
-#else
-extern
-#endif	/* mig_external */
-kern_return_t _kernelrpc_mach_port_mod_refs
-(
-	ipc_space_t task,
-	mach_port_name_t name,
-	mach_port_right_t right,
-	mach_port_delta_t delta
-);
-
-/* Routine mach_port_move_member */
-#ifdef	mig_external
-mig_external
-#else
-extern
-#endif	/* mig_external */
-kern_return_t _kernelrpc_mach_port_move_member
-(
-	ipc_space_t task,
-	mach_port_name_t member,
-	mach_port_name_t after
-);
-
 /* Routine mach_port_destroy */
 #ifdef	mig_external
 mig_external
@@ -211,6 +143,18 @@ mig_external
 extern
 #endif	/* mig_external */
 kern_return_t _kernelrpc_mach_port_destroy
+(
+	ipc_space_t task,
+	mach_port_name_t name
+);
+
+/* Routine mach_port_deallocate */
+#ifdef	mig_external
+mig_external
+#else
+extern
+#endif	/* mig_external */
+kern_return_t _kernelrpc_mach_port_deallocate
 (
 	ipc_space_t task,
 	mach_port_name_t name
@@ -228,6 +172,20 @@ kern_return_t _kernelrpc_mach_port_get_refs
 	mach_port_name_t name,
 	mach_port_right_t right,
 	mach_port_urefs_t *refs
+);
+
+/* Routine mach_port_mod_refs */
+#ifdef	mig_external
+mig_external
+#else
+extern
+#endif	/* mig_external */
+kern_return_t _kernelrpc_mach_port_mod_refs
+(
+	ipc_space_t task,
+	mach_port_name_t name,
+	mach_port_right_t right,
+	mach_port_delta_t delta
 );
 
 /* Routine mach_port_peek */
@@ -275,6 +233,19 @@ kern_return_t _kernelrpc_mach_port_get_set_status
 	mach_msg_type_number_t *membersCnt
 );
 
+/* Routine mach_port_move_member */
+#ifdef	mig_external
+mig_external
+#else
+extern
+#endif	/* mig_external */
+kern_return_t _kernelrpc_mach_port_move_member
+(
+	ipc_space_t task,
+	mach_port_name_t member,
+	mach_port_name_t after
+);
+
 /* Routine mach_port_request_notification */
 #ifdef	mig_external
 mig_external
@@ -290,6 +261,35 @@ kern_return_t _kernelrpc_mach_port_request_notification
 	mach_port_t notify,
 	mach_msg_type_name_t notifyPoly,
 	mach_port_t *previous
+);
+
+/* Routine mach_port_insert_right */
+#ifdef	mig_external
+mig_external
+#else
+extern
+#endif	/* mig_external */
+kern_return_t _kernelrpc_mach_port_insert_right
+(
+	ipc_space_t task,
+	mach_port_name_t name,
+	mach_port_t poly,
+	mach_msg_type_name_t polyPoly
+);
+
+/* Routine mach_port_extract_right */
+#ifdef	mig_external
+mig_external
+#else
+extern
+#endif	/* mig_external */
+kern_return_t _kernelrpc_mach_port_extract_right
+(
+	ipc_space_t task,
+	mach_port_name_t name,
+	mach_msg_type_name_t msgt_name,
+	mach_port_t *poly,
+	mach_msg_type_name_t *polyPoly
 );
 
 /* Routine mach_port_set_seqno */
@@ -637,6 +637,18 @@ __END_DECLS
 		mach_msg_header_t Head;
 		NDR_record_t NDR;
 		mach_port_name_t name;
+	} __Request__mach_port_destroy_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		NDR_record_t NDR;
+		mach_port_name_t name;
 	} __Request__mach_port_deallocate_t __attribute__((unused));
 #ifdef  __MigPackStructs
 #pragma pack(pop)
@@ -647,26 +659,10 @@ __END_DECLS
 #endif
 	typedef struct {
 		mach_msg_header_t Head;
-		/* start of the kernel processed data */
-		mach_msg_body_t msgh_body;
-		mach_msg_port_descriptor_t poly;
-		/* end of the kernel processed data */
 		NDR_record_t NDR;
 		mach_port_name_t name;
-	} __Request__mach_port_insert_right_t __attribute__((unused));
-#ifdef  __MigPackStructs
-#pragma pack(pop)
-#endif
-
-#ifdef  __MigPackStructs
-#pragma pack(push, 4)
-#endif
-	typedef struct {
-		mach_msg_header_t Head;
-		NDR_record_t NDR;
-		mach_port_name_t name;
-		mach_msg_type_name_t msgt_name;
-	} __Request__mach_port_extract_right_t __attribute__((unused));
+		mach_port_right_t right;
+	} __Request__mach_port_get_refs_t __attribute__((unused));
 #ifdef  __MigPackStructs
 #pragma pack(pop)
 #endif
@@ -681,44 +677,6 @@ __END_DECLS
 		mach_port_right_t right;
 		mach_port_delta_t delta;
 	} __Request__mach_port_mod_refs_t __attribute__((unused));
-#ifdef  __MigPackStructs
-#pragma pack(pop)
-#endif
-
-#ifdef  __MigPackStructs
-#pragma pack(push, 4)
-#endif
-	typedef struct {
-		mach_msg_header_t Head;
-		NDR_record_t NDR;
-		mach_port_name_t member;
-		mach_port_name_t after;
-	} __Request__mach_port_move_member_t __attribute__((unused));
-#ifdef  __MigPackStructs
-#pragma pack(pop)
-#endif
-
-#ifdef  __MigPackStructs
-#pragma pack(push, 4)
-#endif
-	typedef struct {
-		mach_msg_header_t Head;
-		NDR_record_t NDR;
-		mach_port_name_t name;
-	} __Request__mach_port_destroy_t __attribute__((unused));
-#ifdef  __MigPackStructs
-#pragma pack(pop)
-#endif
-
-#ifdef  __MigPackStructs
-#pragma pack(push, 4)
-#endif
-	typedef struct {
-		mach_msg_header_t Head;
-		NDR_record_t NDR;
-		mach_port_name_t name;
-		mach_port_right_t right;
-	} __Request__mach_port_get_refs_t __attribute__((unused));
 #ifdef  __MigPackStructs
 #pragma pack(pop)
 #endif
@@ -768,6 +726,19 @@ __END_DECLS
 #endif
 	typedef struct {
 		mach_msg_header_t Head;
+		NDR_record_t NDR;
+		mach_port_name_t member;
+		mach_port_name_t after;
+	} __Request__mach_port_move_member_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
 		/* start of the kernel processed data */
 		mach_msg_body_t msgh_body;
 		mach_msg_port_descriptor_t notify;
@@ -777,6 +748,35 @@ __END_DECLS
 		mach_msg_id_t msgid;
 		mach_port_mscount_t sync;
 	} __Request__mach_port_request_notification_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		/* start of the kernel processed data */
+		mach_msg_body_t msgh_body;
+		mach_msg_port_descriptor_t poly;
+		/* end of the kernel processed data */
+		NDR_record_t NDR;
+		mach_port_name_t name;
+	} __Request__mach_port_insert_right_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		NDR_record_t NDR;
+		mach_port_name_t name;
+		mach_msg_type_name_t msgt_name;
+	} __Request__mach_port_extract_right_t __attribute__((unused));
 #ifdef  __MigPackStructs
 #pragma pack(pop)
 #endif
@@ -1041,17 +1041,17 @@ union __RequestUnion___kernelrpc_mach_port_subsystem {
 	__Request__mach_port_rename_t Request__kernelrpc_mach_port_rename;
 	__Request__mach_port_allocate_name_t Request__kernelrpc_mach_port_allocate_name;
 	__Request__mach_port_allocate_t Request__kernelrpc_mach_port_allocate;
-	__Request__mach_port_deallocate_t Request__kernelrpc_mach_port_deallocate;
-	__Request__mach_port_insert_right_t Request__kernelrpc_mach_port_insert_right;
-	__Request__mach_port_extract_right_t Request__kernelrpc_mach_port_extract_right;
-	__Request__mach_port_mod_refs_t Request__kernelrpc_mach_port_mod_refs;
-	__Request__mach_port_move_member_t Request__kernelrpc_mach_port_move_member;
 	__Request__mach_port_destroy_t Request__kernelrpc_mach_port_destroy;
+	__Request__mach_port_deallocate_t Request__kernelrpc_mach_port_deallocate;
 	__Request__mach_port_get_refs_t Request__kernelrpc_mach_port_get_refs;
+	__Request__mach_port_mod_refs_t Request__kernelrpc_mach_port_mod_refs;
 	__Request__mach_port_peek_t Request__kernelrpc_mach_port_peek;
 	__Request__mach_port_set_mscount_t Request__kernelrpc_mach_port_set_mscount;
 	__Request__mach_port_get_set_status_t Request__kernelrpc_mach_port_get_set_status;
+	__Request__mach_port_move_member_t Request__kernelrpc_mach_port_move_member;
 	__Request__mach_port_request_notification_t Request__kernelrpc_mach_port_request_notification;
+	__Request__mach_port_insert_right_t Request__kernelrpc_mach_port_insert_right;
+	__Request__mach_port_extract_right_t Request__kernelrpc_mach_port_extract_right;
 	__Request__mach_port_set_seqno_t Request__kernelrpc_mach_port_set_seqno;
 	__Request__mach_port_get_attributes_t Request__kernelrpc_mach_port_get_attributes;
 	__Request__mach_port_set_attributes_t Request__kernelrpc_mach_port_set_attributes;
@@ -1153,69 +1153,19 @@ union __RequestUnion___kernelrpc_mach_port_subsystem {
 		mach_msg_header_t Head;
 		NDR_record_t NDR;
 		kern_return_t RetCode;
-	} __Reply__mach_port_deallocate_t __attribute__((unused));
-#ifdef  __MigPackStructs
-#pragma pack(pop)
-#endif
-
-#ifdef  __MigPackStructs
-#pragma pack(push, 4)
-#endif
-	typedef struct {
-		mach_msg_header_t Head;
-		NDR_record_t NDR;
-		kern_return_t RetCode;
-	} __Reply__mach_port_insert_right_t __attribute__((unused));
-#ifdef  __MigPackStructs
-#pragma pack(pop)
-#endif
-
-#ifdef  __MigPackStructs
-#pragma pack(push, 4)
-#endif
-	typedef struct {
-		mach_msg_header_t Head;
-		/* start of the kernel processed data */
-		mach_msg_body_t msgh_body;
-		mach_msg_port_descriptor_t poly;
-		/* end of the kernel processed data */
-	} __Reply__mach_port_extract_right_t __attribute__((unused));
-#ifdef  __MigPackStructs
-#pragma pack(pop)
-#endif
-
-#ifdef  __MigPackStructs
-#pragma pack(push, 4)
-#endif
-	typedef struct {
-		mach_msg_header_t Head;
-		NDR_record_t NDR;
-		kern_return_t RetCode;
-	} __Reply__mach_port_mod_refs_t __attribute__((unused));
-#ifdef  __MigPackStructs
-#pragma pack(pop)
-#endif
-
-#ifdef  __MigPackStructs
-#pragma pack(push, 4)
-#endif
-	typedef struct {
-		mach_msg_header_t Head;
-		NDR_record_t NDR;
-		kern_return_t RetCode;
-	} __Reply__mach_port_move_member_t __attribute__((unused));
-#ifdef  __MigPackStructs
-#pragma pack(pop)
-#endif
-
-#ifdef  __MigPackStructs
-#pragma pack(push, 4)
-#endif
-	typedef struct {
-		mach_msg_header_t Head;
-		NDR_record_t NDR;
-		kern_return_t RetCode;
 	} __Reply__mach_port_destroy_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		NDR_record_t NDR;
+		kern_return_t RetCode;
+	} __Reply__mach_port_deallocate_t __attribute__((unused));
 #ifdef  __MigPackStructs
 #pragma pack(pop)
 #endif
@@ -1229,6 +1179,18 @@ union __RequestUnion___kernelrpc_mach_port_subsystem {
 		kern_return_t RetCode;
 		mach_port_urefs_t refs;
 	} __Reply__mach_port_get_refs_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		NDR_record_t NDR;
+		kern_return_t RetCode;
+	} __Reply__mach_port_mod_refs_t __attribute__((unused));
 #ifdef  __MigPackStructs
 #pragma pack(pop)
 #endif
@@ -1283,11 +1245,49 @@ union __RequestUnion___kernelrpc_mach_port_subsystem {
 #endif
 	typedef struct {
 		mach_msg_header_t Head;
+		NDR_record_t NDR;
+		kern_return_t RetCode;
+	} __Reply__mach_port_move_member_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
 		/* start of the kernel processed data */
 		mach_msg_body_t msgh_body;
 		mach_msg_port_descriptor_t previous;
 		/* end of the kernel processed data */
 	} __Reply__mach_port_request_notification_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		NDR_record_t NDR;
+		kern_return_t RetCode;
+	} __Reply__mach_port_insert_right_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		/* start of the kernel processed data */
+		mach_msg_body_t msgh_body;
+		mach_msg_port_descriptor_t poly;
+		/* end of the kernel processed data */
+	} __Reply__mach_port_extract_right_t __attribute__((unused));
 #ifdef  __MigPackStructs
 #pragma pack(pop)
 #endif
@@ -1552,17 +1552,17 @@ union __ReplyUnion___kernelrpc_mach_port_subsystem {
 	__Reply__mach_port_rename_t Reply__kernelrpc_mach_port_rename;
 	__Reply__mach_port_allocate_name_t Reply__kernelrpc_mach_port_allocate_name;
 	__Reply__mach_port_allocate_t Reply__kernelrpc_mach_port_allocate;
-	__Reply__mach_port_deallocate_t Reply__kernelrpc_mach_port_deallocate;
-	__Reply__mach_port_insert_right_t Reply__kernelrpc_mach_port_insert_right;
-	__Reply__mach_port_extract_right_t Reply__kernelrpc_mach_port_extract_right;
-	__Reply__mach_port_mod_refs_t Reply__kernelrpc_mach_port_mod_refs;
-	__Reply__mach_port_move_member_t Reply__kernelrpc_mach_port_move_member;
 	__Reply__mach_port_destroy_t Reply__kernelrpc_mach_port_destroy;
+	__Reply__mach_port_deallocate_t Reply__kernelrpc_mach_port_deallocate;
 	__Reply__mach_port_get_refs_t Reply__kernelrpc_mach_port_get_refs;
+	__Reply__mach_port_mod_refs_t Reply__kernelrpc_mach_port_mod_refs;
 	__Reply__mach_port_peek_t Reply__kernelrpc_mach_port_peek;
 	__Reply__mach_port_set_mscount_t Reply__kernelrpc_mach_port_set_mscount;
 	__Reply__mach_port_get_set_status_t Reply__kernelrpc_mach_port_get_set_status;
+	__Reply__mach_port_move_member_t Reply__kernelrpc_mach_port_move_member;
 	__Reply__mach_port_request_notification_t Reply__kernelrpc_mach_port_request_notification;
+	__Reply__mach_port_insert_right_t Reply__kernelrpc_mach_port_insert_right;
+	__Reply__mach_port_extract_right_t Reply__kernelrpc_mach_port_extract_right;
 	__Reply__mach_port_set_seqno_t Reply__kernelrpc_mach_port_set_seqno;
 	__Reply__mach_port_get_attributes_t Reply__kernelrpc_mach_port_get_attributes;
 	__Reply__mach_port_set_attributes_t Reply__kernelrpc_mach_port_set_attributes;
@@ -1592,17 +1592,17 @@ union __ReplyUnion___kernelrpc_mach_port_subsystem {
     { "mach_port_rename", 3202 },\
     { "mach_port_allocate_name", 3203 },\
     { "mach_port_allocate", 3204 },\
-    { "mach_port_deallocate", 3205 },\
-    { "mach_port_insert_right", 3206 },\
-    { "mach_port_extract_right", 3207 },\
+    { "mach_port_destroy", 3205 },\
+    { "mach_port_deallocate", 3206 },\
+    { "mach_port_get_refs", 3207 },\
     { "mach_port_mod_refs", 3208 },\
-    { "mach_port_move_member", 3209 },\
-    { "mach_port_destroy", 3210 },\
-    { "mach_port_get_refs", 3211 },\
-    { "mach_port_peek", 3212 },\
-    { "mach_port_set_mscount", 3213 },\
-    { "mach_port_get_set_status", 3214 },\
-    { "mach_port_request_notification", 3215 },\
+    { "mach_port_peek", 3209 },\
+    { "mach_port_set_mscount", 3210 },\
+    { "mach_port_get_set_status", 3211 },\
+    { "mach_port_move_member", 3212 },\
+    { "mach_port_request_notification", 3213 },\
+    { "mach_port_insert_right", 3214 },\
+    { "mach_port_extract_right", 3215 },\
     { "mach_port_set_seqno", 3216 },\
     { "mach_port_get_attributes", 3217 },\
     { "mach_port_set_attributes", 3218 },\

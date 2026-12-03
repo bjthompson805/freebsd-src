@@ -919,14 +919,15 @@ mach_port_gst_helper(
 	ipc_entry_num_t		*actualp)
 {
 	mach_port_name_t name;
+	struct ipc_pset_member *m;
 	ipc_port_t		port;
 	ipc_entry_num_t actual = 0;
 
-	TAILQ_FOREACH(port, &pset->ips_ports, ip_next) {
+	TAILQ_FOREACH(m, &pset->ips_ports, ipm_pset_link) {
+		port = m->ipm_port;
 		assert(ip_active(port));
 		name = port->ip_receiver_name;
 		assert(name != MACH_PORT_NAME_NULL);
-		assert(port->ip_pset == pset);
 		if (actual < maxnames)
 			names[actual] = name;
 		actual++;
@@ -1055,14 +1056,66 @@ mach_port_get_set_status(
  *			After is MACH_PORT_NULL and Member isn't in a port set.
  */
 
+/*
+ *	Routine:	mach_port_translate_port_pset
+ *	Purpose:
+ *		The receive right name and the port set psname (none when
+ *		psname is MACH_PORT_NAME_NULL), as xnu's
+ *		ipc_object_translate_port_pset.
+ *	Conditions:
+ *		Nothing locked. On success the space is read-locked and
+ *		active (its entries keep port and set alive).
+ */
+
+static kern_return_t
+mach_port_translate_port_pset(
+	ipc_space_t		space,
+	mach_port_name_t	name,
+	mach_port_name_t	psname,
+	ipc_port_t		*portp,
+	ipc_pset_t		*psetp)
+{
+	ipc_entry_t entry;
+	kern_return_t kr;
+
+	kr = ipc_right_lookup_read(space, name, &entry);
+	if (kr != KERN_SUCCESS)
+		return kr;
+	/* space is read-locked and active */
+
+	if ((entry->ie_bits & MACH_PORT_TYPE_RECEIVE) == 0) {
+		is_read_unlock(space);
+		return KERN_INVALID_RIGHT;
+	}
+	*portp = (ipc_port_t) entry->ie_object;
+	assert(*portp != IP_NULL);
+
+	if (psname == MACH_PORT_NAME_NULL) {
+		*psetp = IPS_NULL;
+		return KERN_SUCCESS;
+	}
+	entry = ipc_entry_lookup(space, psname);
+	if (entry == IE_NULL) {
+		is_read_unlock(space);
+		return KERN_INVALID_NAME;
+	}
+	if ((entry->ie_bits & MACH_PORT_TYPE_PORT_SET) == 0) {
+		is_read_unlock(space);
+		return KERN_INVALID_RIGHT;
+	}
+	*psetp = (ipc_pset_t) entry->ie_object;
+	assert(*psetp != IPS_NULL);
+	return KERN_SUCCESS;
+}
+
 kern_return_t
 mach_port_move_member(
 	ipc_space_t	space,
 	mach_port_name_t	member,
 	mach_port_name_t	after)
 {
-	ipc_entry_t entry;
-	ipc_port_t port = 0;
+	struct ipc_pset_member *m;
+	ipc_port_t port;
 	ipc_pset_t nset;
 	kern_return_t kr;
 
@@ -1072,38 +1125,16 @@ mach_port_move_member(
 	if (space == IS_NULL)
 		return KERN_INVALID_TASK;
 
-	kr = ipc_right_lookup_read(space, member, &entry);
-	if (kr != KERN_SUCCESS)
+	/* the record is made before the space lock: allocation may sleep */
+	m = after != MACH_PORT_NAME_NULL ? ipc_pset_member_alloc() : NULL;
+	kr = mach_port_translate_port_pset(space, member, after, &port, &nset);
+	if (kr != KERN_SUCCESS) {
+		if (m != NULL)
+			ipc_pset_member_free(m);
 		return kr;
-	/* space is read-locked and active */
-
-	if ((entry->ie_bits & MACH_PORT_TYPE_RECEIVE) == 0) {
-		is_read_unlock(space);
-		return KERN_INVALID_RIGHT;
 	}
 
-	port = (ipc_port_t) entry->ie_object;
-	assert(port != IP_NULL);
-
-	if (after == MACH_PORT_NAME_NULL)
-		nset = IPS_NULL;
-	else {
-		entry = ipc_entry_lookup(space, after);
-		if (entry == IE_NULL) {
-			is_read_unlock(space);
-			return KERN_INVALID_NAME;
-		}
-
-		if ((entry->ie_bits & MACH_PORT_TYPE_PORT_SET) == 0) {
-			is_read_unlock(space);
-			return KERN_INVALID_RIGHT;
-		}
-
-		nset = (ipc_pset_t) entry->ie_object;
-		assert(nset != IPS_NULL);
-	}
-
-	kr = ipc_pset_move(space, port, nset);
+	kr = ipc_pset_move(space, port, nset, m);
 	/* space is unlocked */
 	return kr;
 }
@@ -1384,26 +1415,13 @@ mach_port_get_attributes(
                         return kr;
                 /* port is locked and active */
 
-                if (port->ip_pset != IPS_NULL) {
-                        ipc_pset_t pset = port->ip_pset;
-
-                        ips_lock(pset);
-                        if (!ips_active(pset)) {
-                                ipc_pset_remove(pset, port);
-                                ips_unlock(pset);
-								ips_release(pset);
-                                goto no_port_set;
-                        } else {
-                                statusp->mps_pset = pset->ips_local_name;
-                                statusp->mps_seqno = port->ip_seqno;
-                                ips_unlock(pset);
-                                assert(MACH_PORT_NAME_VALID(statusp->mps_pset));
-                        }
-                } else {
-                no_port_set:
-                        statusp->mps_pset = MACH_PORT_NAME_NULL;
-                        statusp->mps_seqno = port->ip_seqno;
-                }
+		/*
+		 * A port can be in several sets: as xnu (mach_port.c,
+		 * "don't leak set IDs"), mps_pset only says whether it is
+		 * in one (1) or not (0).
+		 */
+		statusp->mps_pset = !TAILQ_EMPTY(&port->ip_psets);
+		statusp->mps_seqno = port->ip_seqno;
                 statusp->mps_mscount = port->ip_mscount;
                 statusp->mps_qlimit = port->ip_qlimit;
                 statusp->mps_msgcount = port->ip_msgcount;
@@ -1544,6 +1562,7 @@ mach_port_set_attributes(
 				    release_imp_task, assertcnt);
 			break;
 		}
+		case MACH_PORT_DENAP_RECEIVER:	/* the same, as xnu-7195 */
 		case MACH_PORT_IMPORTANCE_RECEIVER: {
 			/*
 			 * Mark the receive right as accepting importance
@@ -1663,36 +1682,212 @@ thread_activation_create(task_t task, mach_port_name_t name,
 
 #endif
 
+/*
+ *	Routine:	mach_port_construct [kernel call]
+ *	Purpose:
+ *		Constructs a mach port with the provided set of options,
+ *		as xnu-7195 osfmk/ipc/mach_port.c: a receive right, then
+ *		the guard or context, a send right (MPO_INSERT_SEND_RIGHT)
+ *		and the attributes (qlimit, tempowner, importance and
+ *		de-nap receiver). A failed attribute destroys the port.
+ *
+ *		Choices here (xnu has the machinery, mach.ko doesn't):
+ *		MPO_IMMOVABLE_RECEIVE is accepted and not enforced (the
+ *		receive right can still move), MPO_FILTER_MSG is accepted
+ *		with no message filter, and MPO_TG_BLOCK_TRACKING is
+ *		KERN_DENIED, as xnu answers any task that isn't the
+ *		window server (there is no TASK_GRAPHICS_SERVER role).
+ *	Conditions:
+ *		Nothing locked.
+ *	Returns:
+ *		KERN_SUCCESS		The right is allocated.
+ *		KERN_INVALID_TASK	The space is null or dead.
+ *		KERN_RESOURCE_SHORTAGE	Couldn't allocate memory.
+ *		KERN_NO_SPACE		No room in space for another right.
+ *		KERN_DENIED		MPO_TG_BLOCK_TRACKING.
+ *		(an attribute's error)
+ */
+
+int mach_port_destruct(ipc_space_t, mach_port_name_t, mach_port_delta_t,
+    uint64_t);
+
 int
 mach_port_construct(
-	ipc_space_t task,
+	ipc_space_t space,
 	mach_port_options_ptr_t options,
 	uint64_t context,
 	mach_port_name_t *name
 	)
 {
-	return (KERN_NOT_SUPPORTED);
+	ipc_object_t object;
+	/* NULL: ipc_object_translate locks only an object not passed in */
+	ipc_port_t port = IP_NULL;
+	kern_return_t kr;
+
+	if (space == IS_NULL)
+		return KERN_INVALID_TASK;
+
+	if (options->flags & MPO_TG_BLOCK_TRACKING)
+		return KERN_DENIED;
+
+	kr = mach_port_allocate(space, MACH_PORT_RIGHT_RECEIVE, name);
+	if (kr != KERN_SUCCESS)
+		return kr;
+
+	kr = ipc_port_translate_receive(space, *name, &port);
+	if (kr != KERN_SUCCESS)
+		return kr;	/* another thread destroyed it already */
+	/* port is locked and active */
+	port->ip_context = context;
+	if (options->flags & MPO_CONTEXT_AS_GUARD) {
+		port->ip_guarded = 1;
+		port->ip_strict_guard = (options->flags & MPO_STRICT) != 0;
+	}
+	ip_unlock(port);
+
+	if (options->flags & MPO_INSERT_SEND_RIGHT) {
+		/* as the insert_right trap: copy a made send right in, then out */
+		kr = ipc_object_copyin(space, *name, MACH_MSG_TYPE_MAKE_SEND,
+		    &object);
+		if (kr == KERN_SUCCESS)
+			kr = mach_port_insert_right(space, *name,
+			    (ipc_port_t)object,
+			    ipc_object_copyin_type(MACH_MSG_TYPE_MAKE_SEND));
+		if (kr != KERN_SUCCESS) {
+			(void) mach_port_destruct(space, *name, 0, context);
+			return kr;
+		}
+	}
+
+	if (options->flags & MPO_QLIMIT) {
+		kr = mach_port_set_attributes(space, *name,
+		    MACH_PORT_LIMITS_INFO, (mach_port_info_t)&options->mpl,
+		    MACH_PORT_LIMITS_INFO_COUNT);
+		if (kr != KERN_SUCCESS)
+			goto cleanup;
+	}
+	if (options->flags & MPO_TEMPOWNER) {
+		kr = mach_port_set_attributes(space, *name,
+		    MACH_PORT_TEMPOWNER, NULL, 0);
+		if (kr != KERN_SUCCESS)
+			goto cleanup;
+	}
+	if (options->flags & MPO_IMPORTANCE_RECEIVER) {
+		kr = mach_port_set_attributes(space, *name,
+		    MACH_PORT_IMPORTANCE_RECEIVER, NULL, 0);
+		if (kr != KERN_SUCCESS)
+			goto cleanup;
+	}
+	if (options->flags & MPO_DENAP_RECEIVER) {
+		kr = mach_port_set_attributes(space, *name,
+		    MACH_PORT_DENAP_RECEIVER, NULL, 0);
+		if (kr != KERN_SUCCESS)
+			goto cleanup;
+	}
+	return KERN_SUCCESS;
+
+cleanup:
+	/* If another thread destroyed it already, we're done (as xnu). */
+	(void) mach_port_destruct(space, *name,
+	    (options->flags & MPO_INSERT_SEND_RIGHT) ? -1 : 0, context);
+	return kr;
 }
+
+/*
+ *	Routine:	mach_port_destruct [kernel call]
+ *	Purpose:
+ *		Destroys a mach port with appropriate guard, as xnu-7195
+ *		(ipc_right_destruct): the guard must match a guarded
+ *		port's, srdelta (0 or negative) send references go, then
+ *		the receive right. xnu also raises EXC_GUARD on a guard
+ *		mismatch; mach.ko has no guard exceptions, so the call
+ *		only fails (my choice). The send and receive steps are two
+ *		mod_refs calls, each under the space lock.
+ *	Conditions:
+ *		Nothing locked.
+ *	Returns:
+ *		KERN_SUCCESS		The name is destroyed.
+ *		KERN_INVALID_TASK	The space is null or dead.
+ *		KERN_INVALID_NAME	The name doesn't denote a right.
+ *		KERN_INVALID_RIGHT	The right isn't correct.
+ *		KERN_INVALID_VALUE	The delta for send right is incorrect.
+ *		KERN_INVALID_ARGUMENT	Guard mismatch.
+ */
 
 int
 mach_port_destruct(
-	ipc_space_t task,
+	ipc_space_t space,
 	mach_port_name_t name,
 	mach_port_delta_t srdelta,
 	uint64_t guard
 )
 {
-	return (KERN_NOT_SUPPORTED);
+	/* NULL: ipc_object_translate locks only an object not passed in */
+	ipc_port_t port = IP_NULL;
+	kern_return_t kr;
+
+	if (space == IS_NULL)
+		return KERN_INVALID_TASK;
+	if (!MACH_PORT_NAME_VALID(name))
+		return KERN_INVALID_NAME;
+
+	kr = ipc_port_translate_receive(space, name, &port);
+	if (kr != KERN_SUCCESS)
+		return kr;
+	/* port is locked and active */
+	if (port->ip_guarded && guard != port->ip_context) {
+		ip_unlock(port);
+		return KERN_INVALID_ARGUMENT;
+	}
+	ip_unlock(port);
+
+	if (srdelta > 0)
+		return KERN_INVALID_VALUE;
+	if (srdelta != 0) {
+		kr = mach_port_mod_refs(space, name, MACH_PORT_RIGHT_SEND,
+		    srdelta);
+		if (kr != KERN_SUCCESS)
+			return kr;
+	}
+	return mach_port_mod_refs(space, name, MACH_PORT_RIGHT_RECEIVE, -1);
 }
+
+/*
+ *	Routine:	mach_port_extract_member [kernel call]
+ *	Purpose:
+ *		Remove a port from one portset that it is a member of
+ *		(xnu), leaving it in any others.
+ *	Conditions:
+ *		Nothing locked.
+ *	Returns:
+ *		KERN_SUCCESS		Removed the port.
+ *		KERN_INVALID_TASK	The space is null or dead.
+ *		KERN_INVALID_NAME	A name didn't denote a right.
+ *		KERN_INVALID_RIGHT	name isn't a receive right, or
+ *					psname isn't a port set.
+ *		KERN_NOT_IN_SET		The port isn't in that set.
+ */
 
 int
 mach_port_extract_member(
-	ipc_space_t task,
+	ipc_space_t space,
 	mach_port_name_t name,
-	mach_port_name_t pset
+	mach_port_name_t psname
 )
 {
-	return (KERN_NOT_SUPPORTED);
+	ipc_port_t port;
+	ipc_pset_t pset;
+	kern_return_t kr;
+
+	if (space == IS_NULL)
+		return KERN_INVALID_TASK;
+	if (!MACH_PORT_NAME_VALID(name) || !MACH_PORT_NAME_VALID(psname))
+		return KERN_INVALID_RIGHT;
+
+	kr = mach_port_translate_port_pset(space, name, psname, &port, &pset);
+	if (kr != KERN_SUCCESS)
+		return kr;
+	return ipc_pset_extract(space, port, pset);	/* unlocks the space */
 }
 
 int
@@ -1738,13 +1933,47 @@ mach_port_guard(
 
 
 
+/*
+ *	Routine:	mach_port_insert_member [kernel call]
+ *	Purpose:
+ *		Inserts the receive right into the port set, leaving it in
+ *		any other set it is in (xnu).
+ *	Conditions:
+ *		Nothing locked.
+ *	Returns:
+ *		KERN_SUCCESS		Added the port.
+ *		KERN_INVALID_TASK	The space is null or dead.
+ *		KERN_INVALID_NAME	A name didn't denote a right.
+ *		KERN_INVALID_RIGHT	name isn't a receive right, or
+ *					psname isn't a port set.
+ *		KERN_ALREADY_IN_SET	name was already a member of pset.
+ */
+
 int
 mach_port_insert_member(
-	ipc_space_t task,
+	ipc_space_t space,
 	mach_port_name_t name,
-	mach_port_name_t pset
+	mach_port_name_t psname
 )
-	UNSUPPORTED;
+{
+	struct ipc_pset_member *m;
+	ipc_port_t port;
+	ipc_pset_t pset;
+	kern_return_t kr;
+
+	if (space == IS_NULL)
+		return KERN_INVALID_TASK;
+	if (!MACH_PORT_NAME_VALID(name) || !MACH_PORT_NAME_VALID(psname))
+		return KERN_INVALID_RIGHT;
+
+	m = ipc_pset_member_alloc();	/* before the space lock: may sleep */
+	kr = mach_port_translate_port_pset(space, name, psname, &port, &pset);
+	if (kr != KERN_SUCCESS) {
+		ipc_pset_member_free(m);
+		return kr;
+	}
+	return ipc_pset_insert(space, port, pset, m);	/* unlocks the space */
+}
 
 int
 mach_port_peek(

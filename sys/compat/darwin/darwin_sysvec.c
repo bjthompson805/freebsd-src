@@ -107,6 +107,17 @@ darwin_nosys(struct thread *td, void *args __unused)
 			    "%d\n", td->td_proc->p_pid, td->td_proc->p_comm,
 			    (int)td->td_sa.original_code);
 	}
+	/*
+	 * A Mach trap returns a kern_return_t. libsyscall falls back from a
+	 * _kernelrpc_* trap to its MIG routine (served by mach.ko) when the
+	 * trap answers MACH_SEND_INVALID_DEST, as for a kernel without that
+	 * trap; so that is the answer here (my choice: xnu's kern_invalid
+	 * gives KERN_INVALID_ARGUMENT, but macOS has every trap).
+	 */
+	if (code >= DARWIN_MACH_BASE && code < DARWIN_SYS_SIZE) {
+		td->td_retval[0] = 0x10000003;	/* MACH_SEND_INVALID_DEST */
+		return (0);
+	}
 	return (ENOSYS);
 }
 
@@ -521,6 +532,12 @@ static const struct {
 	{ 19,	"mach_port_mod_refs",	"_kernelrpc_mach_port_mod_refs_trap" },
 	{ 20,	"mach_port_move_member", "_kernelrpc_mach_port_move_member_trap" },
 	{ 21,	"mach_port_insert_right", "_kernelrpc_mach_port_insert_right_trap" },
+	{ 22,	"mach_port_insert_member",
+	    "_kernelrpc_mach_port_insert_member_trap" },
+	{ 23,	"mach_port_extract_member",
+	    "_kernelrpc_mach_port_extract_member_trap" },
+	{ 24,	"mach_port_construct",	"_kernelrpc_mach_port_construct_trap" },
+	{ 25,	"mach_port_destruct",	"_kernelrpc_mach_port_destruct_trap" },
 	{ 26,	"mach_reply_port",	"mach_reply_port" },
 	{ 27,	"thread_self_trap",	"thread_self_trap" },
 	{ 28,	"task_self_trap",	"task_self_trap" },
@@ -598,6 +615,7 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(42, darwin_pipe, 0, "pipe");
 	darwin_sysent_set(169, darwin_csops, 4, "csops");
 	darwin_sysent_set(483, darwin_csrctl, 3, "csrctl");
+	darwin_sysent_set(142, darwin_gethostuuid, 2, "gethostuuid");
 	darwin_sysent_set(427, darwin_fsgetpath, 4, "fsgetpath");
 	darwin_sysent_set(220, darwin_getattrlist, 5, "getattrlist");
 	darwin_sysent_set(228, darwin_getattrlist, 5, "fgetattrlist");

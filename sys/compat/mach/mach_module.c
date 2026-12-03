@@ -202,7 +202,7 @@ mach_port_backlog_sysctl(SYSCTL_HANDLER_ARGS)
 			    "%-6d %-16s %-6u %-18p %8d %4s %7s %6s %-9u %s[%d]\n",
 			    p->p_pid, p->p_comm, entry->ie_name, port,
 			    port->ip_msgcount,
-			    port->ip_pset != NULL ? "yes" : "no",
+			    !TAILQ_EMPTY(&port->ip_psets) ? "yes" : "no",
 			    port->port_comm.rcd_thread_pool.thr_acts != NULL ?
 			    "YES" : "no",
 			    rights[0] != '\0' ? rights : "-",

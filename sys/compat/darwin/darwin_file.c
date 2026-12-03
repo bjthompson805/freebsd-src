@@ -22,12 +22,14 @@
 #include <sys/mutex.h>
 #include <sys/namei.h>
 #include <sys/proc.h>
+#include <sys/jail.h>
 #include <sys/random.h>
 #include <sys/resourcevar.h>
 #include <sys/stat.h>
 #include <sys/syscallsubr.h>
 #include <sys/sysent.h>
 #include <sys/unistd.h>
+#include <sys/uuid.h>
 #include <sys/vnode.h>
 
 #include <vm/vm.h>
@@ -635,6 +637,33 @@ darwin_csops(struct thread *td, void *argp)
 	default:
 		return (EINVAL);
 	}
+}
+
+/*
+ * gethostuuid(uuid_buf, timeoutp): xnu-7195 sys_generic.c copies the
+ * timeout in, then gives IOKit's platform UUID (IOPlatformUUID). There is
+ * no IOKit platform expert here: the UUID is FreeBSD's per-install
+ * kern.hostuuid (the caller's jail's), in uuid_t's byte order, big-endian
+ * as its string form (my choice). It is always available, so the timeout
+ * is only checked.
+ */
+int
+darwin_gethostuuid(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct timespec ts;
+	char str[HOSTUUIDLEN];
+	struct uuid uuid;
+	uint8_t buf[16];
+	int error;
+
+	if ((error = copyin((void *)a[1], &ts, sizeof(ts))) != 0)
+		return (error);
+	getcredhostuuid(td->td_ucred, str, sizeof(str));
+	if (parse_uuid(str, &uuid) != 0)
+		return (EINVAL);
+	be_uuid_enc(buf, &uuid);
+	return (copyout(buf, (void *)a[0], sizeof(buf)));
 }
 
 /* csrctl(op, buffer, size): no System Integrity Protection to consult. */

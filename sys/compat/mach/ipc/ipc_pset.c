@@ -105,6 +105,8 @@
 #include <sys/cdefs.h>
 #include <sys/types.h>
 #include <sys/event.h>
+#include <sys/kernel.h>
+#include <sys/malloc.h>
 
 
 
@@ -157,7 +159,7 @@ io_validate(ipc_object_t io)
 
 	if (io_otype(io) == IOT_PORT) {
 		port = (ipc_port_t)io;
-		MPASS(port->ip_pset == NULL);
+		MPASS(TAILQ_EMPTY(&port->ip_psets));
 		assert(!ip_active(port));
 	} else {
 		pset = (ipc_pset_t)io;
@@ -166,12 +168,51 @@ io_validate(ipc_object_t io)
 #endif
 }
 
+static MALLOC_DEFINE(M_MACH_PSET_MEMBER, "mach pset member",
+    "Mach port set memberships");
+
 /*
- * Forward declarations
+ *	Routine:	ipc_pset_member_alloc / ipc_pset_member_free
+ *	Purpose:
+ *		A membership record (struct ipc_pset_member, ipc_pset.h).
+ *	Conditions:
+ *		Alloc: nothing locked (it may sleep), so callers make one
+ *		before taking the space lock. Free: anything may be locked.
  */
-void ipc_pset_add(
-	ipc_pset_t	pset,
-	ipc_port_t	port);
+struct ipc_pset_member *
+ipc_pset_member_alloc(void)
+{
+
+	return (malloc(sizeof(struct ipc_pset_member), M_MACH_PSET_MEMBER,
+	    M_WAITOK | M_ZERO));
+}
+
+void
+ipc_pset_member_free(struct ipc_pset_member *member)
+{
+
+	free(member, M_MACH_PSET_MEMBER);
+}
+
+/* The port's membership record for pset, or NULL. The port is locked. */
+static struct ipc_pset_member *
+ipc_pset_find_member(ipc_pset_t pset, ipc_port_t port)
+{
+	struct ipc_pset_member *m;
+
+	TAILQ_FOREACH(m, &port->ip_psets, ipm_port_link) {
+		if (m->ipm_pset == pset)
+			return (m);
+	}
+	return (NULL);
+}
+
+boolean_t
+ipc_pset_member_of(ipc_pset_t pset, ipc_port_t port)
+{
+
+	return (ipc_pset_find_member(pset, port) != NULL);
+}
 
 /*
  *	Routine:	ipc_pset_alloc
@@ -273,26 +314,29 @@ ipc_pset_alloc_name(
 /*
  *	Routine:	ipc_pset_add
  *	Purpose:
- *		Puts a port into a port set.
- *		The port set gains a reference.
+ *		Puts a port into a port set, with the membership record
+ *		member. The port set gains a reference.
  *	Conditions:
  *		Both port and port set are locked and active.
- *		The port isn't already in a set.
+ *		The port isn't in this set yet (it may be in others).
  *		The owner of the port set is also receiver for the port.
  */
 
-void
+static void
 ipc_pset_add(
 	ipc_pset_t	pset,
-	ipc_port_t	port)
+	ipc_port_t	port,
+	struct ipc_pset_member *member)
 {
 	assert(ips_active(pset));
 	assert(ip_active(port));
-	assert(port->ip_pset == IPS_NULL);
+	MPASS(ipc_pset_find_member(pset, port) == NULL);
 
-	port->ip_pset = pset;
+	member->ipm_port = port;
+	member->ipm_pset = pset;
+	TAILQ_INSERT_TAIL(&port->ip_psets, member, ipm_port_link);
+	TAILQ_INSERT_TAIL(&pset->ips_ports, member, ipm_pset_link);
 	ips_reference(pset);
-	TAILQ_INSERT_TAIL(&pset->ips_ports, port, ip_next);
 
 	LAUNCHD_TRACE("ipc_pset_add port=%p -> pset=%p", port, pset);
 }
@@ -300,34 +344,77 @@ ipc_pset_add(
 /*
  *	Routine:	ipc_pset_remove
  *	Purpose:
- *		Removes a port from a port set.
- *		The port set loses a reference.
+ *		Removes a port from one port set it is in.
+ *		The caller releases the set's reference afterwards
+ *		(ips_release once the set is unlocked).
  *	Conditions:
  *		Both port and port set are locked.
- *		The port must be active.
+ *	Returns:
+ *		FALSE if the port wasn't in the set.
  */
 
-void
+boolean_t
 ipc_pset_remove(
 	ipc_pset_t	pset,
 	ipc_port_t	port)
 {
-	assert(ip_active(port));
-	assert(port->ip_pset == pset);
+	struct ipc_pset_member *m;
 
-	port->ip_pset = IPS_NULL;
-	TAILQ_REMOVE(&pset->ips_ports, port, ip_next);
+	m = ipc_pset_find_member(pset, port);
+	if (m == NULL)
+		return (FALSE);
+	TAILQ_REMOVE(&port->ip_psets, m, ipm_port_link);
+	TAILQ_REMOVE(&pset->ips_ports, m, ipm_pset_link);
+	ipc_pset_member_free(m);
+	return (TRUE);
+}
+
+/*
+ *	Routine:	ipc_pset_remove_all
+ *	Purpose:
+ *		Removes a port from every port set it is in except keep
+ *		(xnu waitq_unlink_all_locked), releasing their references.
+ *	Conditions:
+ *		The port is locked; no set is.
+ *	Returns:
+ *		How many sets the port was removed from.
+ */
+
+int
+ipc_pset_remove_all(
+	ipc_port_t	port,
+	ipc_pset_t	keep)
+{
+	struct ipc_pset_member *m, *next;
+	ipc_pset_t pset;
+	int removed = 0;
+
+	/* only the port's lock holder changes ip_psets */
+	TAILQ_FOREACH_SAFE(m, &port->ip_psets, ipm_port_link, next) {
+		pset = m->ipm_pset;
+		if (pset == keep)
+			continue;
+		ips_lock(pset);
+		TAILQ_REMOVE(&port->ip_psets, m, ipm_port_link);
+		TAILQ_REMOVE(&pset->ips_ports, m, ipm_pset_link);
+		ips_unlock(pset);
+		ipc_pset_member_free(m);
+		ips_release(pset);
+		removed++;
+	}
+	return (removed);
 }
 
 /*
  *	Routine:	ipc_pset_move
  *	Purpose:
- *		If nset is IPS_NULL, removes port
- *		from the port set it is in.  Otherwise, adds
- *		port to nset, removing it from any set
- *		it might already be in.
+ *		mach_port_move_member, as xnu: if nset is IPS_NULL,
+ *		removes port from every port set it is in. Otherwise,
+ *		adds port to nset (if it isn't there already) and removes
+ *		it from every other set.
  *	Conditions:
- *		The space is read-locked.
+ *		The space is read-locked; it is unlocked on return.
+ *		member (a fresh record) is used or freed.
  *	Returns:
  *		KERN_SUCCESS		Moved the port.
  *		KERN_NOT_IN_SET		nset is null and port isn't in a set.
@@ -337,82 +424,131 @@ kern_return_t
 ipc_pset_move(
 	ipc_space_t	space,
 	ipc_port_t	port,
-	ipc_pset_t	nset)
+	ipc_pset_t	nset,
+	struct ipc_pset_member *member)
 {
-	ipc_pset_t oset;
-	int active;
-	int knotify;
-	/*
-	 *	While we've got the space locked, it holds refs for
-	 *	the port and nset (because of the entries).  Also,
-	 *	they must be alive.  While we've got port locked, it
-	 *	holds a ref for oset, which might not be alive.
-	 */
+	boolean_t knotify = FALSE;
+	int removed;
 
+	/*
+	 * While we've got the space locked, it holds refs for the port
+	 * and nset (because of the entries), and they are alive.
+	 */
 	ip_lock(port);
 	assert(ip_active(port));
 
-	knotify = FALSE;
-	oset = port->ip_pset;
-
-	if (oset == nset) {
-		/* the port is already in the new set:  a noop */
-
-		is_read_unlock(space);
-	} else if (oset == IPS_NULL) {
-		/* just add port to the new set */
-
+	if (nset != IPS_NULL) {
 		ips_lock(nset);
 		assert(ips_active(nset));
 		is_read_unlock(space);
-
-		ipc_pset_add(nset, port);
-		if (port->ip_msgcount != 0)
-			knotify = TRUE;
-		ips_unlock(nset);
-	} else if (nset == IPS_NULL) {
-		/* just remove port from the old set */
-
-		is_read_unlock(space);
-		ips_lock(oset);
-
-		ipc_pset_remove(oset, port);
-		active = ips_active(oset);
-		ips_unlock(oset);
-		ips_release(oset);
-		if (!active)
-			oset = IPS_NULL; /* trigger KERN_NOT_IN_SET */
-	} else {
-		/* atomically move port from oset to nset */
-
-		if (oset < nset) {
-			ips_lock(oset);
-			ips_lock(nset);
-		} else {
-			ips_lock(nset);
-			ips_lock(oset);
+		if (!ipc_pset_member_of(nset, port)) {
+			ipc_pset_add(nset, port, member);
+			member = NULL;
+			if (port->ip_msgcount != 0) {
+				/* held across the signal, after the unlock */
+				ips_reference(nset);
+				knotify = TRUE;
+			}
 		}
-
-		is_read_unlock(space);
-		assert(ips_active(nset));
-
-		ipc_pset_remove(oset, port);
-		ipc_pset_add(nset, port);
-
-		if (port->ip_msgcount != 0)
-			knotify = TRUE;
-
 		ips_unlock(nset);
-		ips_unlock(oset);	/* KERN_NOT_IN_SET not a possibility */
-		ips_release(oset);
-	}
+	} else
+		is_read_unlock(space);
 
+	removed = ipc_pset_remove_all(port, nset);
 	ip_unlock(port);
 
-	if (knotify == TRUE)
+	if (member != NULL)
+		ipc_pset_member_free(member);
+	if (knotify) {
 		ipc_pset_signal(nset);
-	return (((nset == IPS_NULL) && (oset == IPS_NULL)) ?
-		KERN_NOT_IN_SET : KERN_SUCCESS);
+		ips_release(nset);
+	}
+	return ((nset == IPS_NULL && removed == 0) ?
+	    KERN_NOT_IN_SET : KERN_SUCCESS);
+}
+
+/*
+ *	Routine:	ipc_pset_insert
+ *	Purpose:
+ *		mach_port_insert_member, as xnu: adds port to pset,
+ *		leaving it in any other set it is in.
+ *	Conditions:
+ *		The space is read-locked; it is unlocked on return.
+ *		member (a fresh record) is used or freed.
+ *	Returns:
+ *		KERN_SUCCESS		Added the port.
+ *		KERN_ALREADY_IN_SET	The port was in pset already.
+ */
+
+kern_return_t
+ipc_pset_insert(
+	ipc_space_t	space,
+	ipc_port_t	port,
+	ipc_pset_t	pset,
+	struct ipc_pset_member *member)
+{
+	kern_return_t kr = KERN_SUCCESS;
+	boolean_t knotify = FALSE;
+
+	ip_lock(port);
+	assert(ip_active(port));
+	ips_lock(pset);
+	assert(ips_active(pset));
+	is_read_unlock(space);
+
+	if (ipc_pset_member_of(pset, port))
+		kr = KERN_ALREADY_IN_SET;
+	else {
+		ipc_pset_add(pset, port, member);
+		member = NULL;
+		if (port->ip_msgcount != 0) {
+			ips_reference(pset);
+			knotify = TRUE;
+		}
+	}
+	ips_unlock(pset);
+	ip_unlock(port);
+
+	if (member != NULL)
+		ipc_pset_member_free(member);
+	if (knotify) {
+		ipc_pset_signal(pset);
+		ips_release(pset);
+	}
+	return (kr);
+}
+
+/*
+ *	Routine:	ipc_pset_extract
+ *	Purpose:
+ *		mach_port_extract_member, as xnu: removes port from
+ *		pset only.
+ *	Conditions:
+ *		The space is read-locked; it is unlocked on return.
+ *	Returns:
+ *		KERN_SUCCESS		Removed the port.
+ *		KERN_NOT_IN_SET		The port wasn't in pset.
+ */
+
+kern_return_t
+ipc_pset_extract(
+	ipc_space_t	space,
+	ipc_port_t	port,
+	ipc_pset_t	pset)
+{
+	boolean_t removed;
+
+	ip_lock(port);
+	ips_lock(pset);
+	is_read_unlock(space);
+
+	removed = ipc_pset_remove(pset, port);
+	ips_unlock(pset);
+	if (removed)
+		ips_release(pset);
+	ip_unlock(port);
+
+	return (removed ? KERN_SUCCESS : KERN_NOT_IN_SET);
 }
 
 
@@ -456,19 +592,37 @@ void
 ipc_pset_destroy(
 	ipc_pset_t	pset)
 {
+	struct ipc_pset_member *m;
 	ipc_port_t port;
 
 	pset->ips_object.io_bits &= ~IO_BITS_ACTIVE;
-	while (!TAILQ_EMPTY(&pset->ips_ports)) {
-		port = TAILQ_FIRST(&pset->ips_ports);
-		MPASS(port->ip_pset == pset);
+	while ((m = TAILQ_FIRST(&pset->ips_ports)) != NULL) {
+		port = m->ipm_port;
 		if (ip_lock_try(port) == 0) {
+			/*
+			 * The order is port, then set: drop the set's lock
+			 * to wait for the port's. Meanwhile the port can
+			 * leave the set (its record freed) and could be
+			 * freed itself, so hold a reference and look the
+			 * membership up again.
+			 */
+			ip_reference(port);
 			ips_unlock(pset);
 			ip_lock(port);
 			ips_lock(pset);
+			m = ipc_pset_find_member(pset, port);
+			if (m == NULL) {
+				ip_unlock(port);
+				ip_release(port);
+				continue;
+			}
+			/* still a member, so still a receive right in a
+			 * space: not the last reference */
+			ip_release(port);
 		}
-		TAILQ_REMOVE(&pset->ips_ports, port, ip_next);
-		port->ip_pset = NULL;
+		TAILQ_REMOVE(&port->ip_psets, m, ipm_port_link);
+		TAILQ_REMOVE(&pset->ips_ports, m, ipm_pset_link);
+		ipc_pset_member_free(m);
 		ip_unlock(port);
 		ips_release(pset);
 	}

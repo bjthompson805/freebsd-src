@@ -715,7 +715,8 @@ sys__kernelrpc_mach_port_insert_member_trap(struct thread *td, struct _kernelrpc
 {
 	ipc_space_t space = current_task()->itk_space;
 
-	td->td_retval[0] = mach_port_move_member(space, uap->name, uap->pset);
+	/* xnu: leaves the port in the sets it is in (was move_member) */
+	td->td_retval[0] = mach_port_insert_member(space, uap->name, uap->pset);
 	return (0);
 }
 
@@ -724,17 +725,44 @@ sys__kernelrpc_mach_port_extract_member_trap(struct thread *td, struct _kernelrp
 {
 	ipc_space_t space = current_task()->itk_space;
 
-	td->td_retval[0] = mach_port_move_member(space, uap->name, MACH_PORT_NAME_NULL);
+	/* xnu: out of that set only (was move_member to none) */
+	td->td_retval[0] = mach_port_extract_member(space, uap->name, uap->pset);
+	return (0);
+}
+
+/*
+ * As xnu-7195 osfmk/ipc/mach_kernelrpc.c: the options struct is copied in
+ * (MACH_SEND_INVALID_DATA if that fails) and the name out; a failed copyout's
+ * errno is the result, as there.
+ */
+int
+sys__kernelrpc_mach_port_construct_trap(struct thread *td, struct _kernelrpc_mach_port_construct_trap_args *uap)
+{
+	ipc_space_t space = current_task()->itk_space;
+	mach_port_options_t options;
+	mach_port_name_t name;
+	kern_return_t kr;
+
+	if (copyin(uap->options, &options, sizeof(options)) != 0) {
+		td->td_retval[0] = MACH_SEND_INVALID_DATA;
+		return (0);
+	}
+	kr = mach_port_construct(space, &options, uap->context, &name);
+	if (kr == KERN_SUCCESS)
+		kr = copyout(&name, uap->name, sizeof(name));
+	td->td_retval[0] = kr;
 	return (0);
 }
 
 int
-sys__kernelrpc_mach_port_construct_trap(struct thread *td, struct _kernelrpc_mach_port_construct_trap_args *uap)
-	UNSUPPORTED;
-
-int
 sys__kernelrpc_mach_port_destruct_trap(struct thread *td, struct _kernelrpc_mach_port_destruct_trap_args *uap)
-	UNSUPPORTED;
+{
+	ipc_space_t space = current_task()->itk_space;
+
+	td->td_retval[0] = mach_port_destruct(space, uap->name, uap->srdelta,
+	    uap->guard);
+	return (0);
+}
 
 int
 sys__kernelrpc_mach_port_destroy_trap(struct thread *td, struct _kernelrpc_mach_port_destroy_trap_args *uap)

@@ -71,6 +71,7 @@ int	darwin_getentropy(struct thread *, void *);
 int	darwin_pipe(struct thread *, void *);
 int	darwin_csops(struct thread *, void *);
 int	darwin_csrctl(struct thread *, void *);
+int	darwin_gethostuuid(struct thread *, void *);
 int	darwin_fsgetpath(struct thread *, void *);
 int	darwin_getattrlist(struct thread *, void *);
 int	darwin_mremap_encrypted(struct thread *, void *);

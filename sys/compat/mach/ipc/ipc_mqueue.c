@@ -485,6 +485,33 @@ ipc_mqueue_run(thread_act_t receiver, ipc_mqueue_t mqueue, ipc_kmsg_t kmsg, ipc_
 	LAUNCHD_TRACE("mqueue_run thread_go returned");
 }
 
+/* Sets whose knotes ipc_mqueue_deliver signals from the stack. */
+#define	IPC_MQUEUE_SIGNAL_SETS	16
+
+/*
+ *	Routine:	ipc_mqueue_find_receiver
+ *	Purpose:
+ *		A thread waiting to receive from one of the port sets the
+ *		port is in, else one waiting on the port itself.
+ *	Conditions:
+ *		The port is locked.
+ */
+static ipc_thread_t
+ipc_mqueue_find_receiver(ipc_port_t port)
+{
+	struct ipc_pset_member *m;
+	ipc_thread_t receiver;
+
+	TAILQ_FOREACH(m, &port->ip_psets, ipm_port_link) {
+		ips_lock(m->ipm_pset);
+		receiver = thread_pool_get_act((ipc_object_t)m->ipm_pset, 0);
+		ips_unlock(m->ipm_pset);
+		if (receiver != NULL)
+			return (receiver);
+	}
+	return (thread_pool_get_act((ipc_object_t)port, 0));
+}
+
 mach_msg_return_t
 ipc_mqueue_deliver(
 	register ipc_port_t	port,
@@ -492,8 +519,10 @@ ipc_mqueue_deliver(
 	boolean_t		thread_context)
 {
 	ipc_mqueue_t mqueue;
-	ipc_pset_t pset;
 	ipc_thread_t receiver;
+	struct ipc_pset_member *m;
+	ipc_pset_t sigbuf[IPC_MQUEUE_SIGNAL_SETS], *sig;
+	int i, nsets, nsig;
 	TR_DECL("ipc_mqueue_deliver");
 
 	TR_IPC_MQEN("enter: port 0x%x kmsg 0x%x thd_ctxt %d", port, kmsg,
@@ -502,7 +531,6 @@ ipc_mqueue_deliver(
 	assert(IP_VALID(port));
 	assert(ip_active(port));
 
-	pset = port->ip_pset;
 	mqueue = &port->ip_messages;
 	receiver = NULL;
 
@@ -518,7 +546,7 @@ ipc_mqueue_deliver(
 	 * The two pools are populated from different sides: a receiver
 	 * registers in the pool named by the rcv_name it passed
 	 * (ipc_mqueue_copyin dispatches on MACH_PORT_TYPE_PORT_SET), while
-	 * the sender picks the pool to search from port->ip_pset. They
+	 * the sender picks the pools to search from port->ip_psets. They
 	 * disagree exactly when a thread receives on a BARE PORT NAME for a
 	 * port that is also a member of a set -- which is what libdispatch's
 	 * Mach bridge creates: it allocates a port set and
@@ -532,18 +560,14 @@ ipc_mqueue_deliver(
 	 * receivers. The thread parked in mach_msg_receive forever with the
 	 * message sitting on the queue, and the client blocked forever
 	 * waiting for a reply that was never generated.
+	 *
+	 * A port can be in several sets (CFRunLoop's modes): a receiver on
+	 * any of them will do, then one on the port itself.
 	 */
-	if (pset != NULL) {
-		ips_lock(pset);
-		receiver = thread_pool_get_act((ipc_object_t)pset, 0);
-		ips_unlock(pset);
-	}
-	if (receiver == NULL) {
-		/* port lock is held from entry until the ip_unlock below */
-		receiver = thread_pool_get_act((ipc_object_t)port, 0);
-	}
-	LAUNCHD_TRACE("deliver port=%p pset=%p receiver=%p msgcount=%d qlimit=%d msgh_id=%d",
-	    port, pset, receiver, port->ip_msgcount, port->ip_qlimit,
+	/* port lock is held from entry until the ip_unlock below */
+	receiver = ipc_mqueue_find_receiver(port);
+	LAUNCHD_TRACE("deliver port=%p receiver=%p msgcount=%d qlimit=%d msgh_id=%d",
+	    port, receiver, port->ip_msgcount, port->ip_qlimit,
 	    kmsg->ikm_header->msgh_id);
 	/* we have a receiver - we're done */
 	if (receiver != NULL) {
@@ -570,20 +594,11 @@ ipc_mqueue_deliver(
 	 * either we see it here, or its scan — serialized after the
 	 * ips_unlock below — sees ip_msgcount != 0. Hand off the queue HEAD
 	 * (not necessarily our kmsg) to preserve FIFO and drain any message a
-	 * prior lost wakeup stranded.
+	 * prior lost wakeup stranded. (A bare-port receiver on a port that is
+	 * a set member is re-checked too, or the #369 window stays open for
+	 * exactly the case that motivated this block.)
 	 */
-	if (pset != NULL) {
-		ips_lock(pset);
-		receiver = thread_pool_get_act((ipc_object_t)pset, 0);
-		ips_unlock(pset);
-	}
-	if (receiver == NULL) {
-		/* Same omission as the first check: a bare-port receiver on a
-		 * port that is a set member must be re-checked here too, or the
-		 * #369 window stays open for exactly the case that motivated
-		 * this block. */
-		receiver = thread_pool_get_act((ipc_object_t)port, 0);
-	}
+	receiver = ipc_mqueue_find_receiver(port);
 	if (receiver != NULL) {
 		kmsg = ipc_kmsg_queue_first(&mqueue->imq_messages);
 		assert(kmsg != IKM_NULL);
@@ -595,12 +610,12 @@ ipc_mqueue_deliver(
 		return (MACH_MSG_SUCCESS);
 	}
 	/*
-	 * Hold a reference across the unlock (nextbsd-kernel#131).
+	 * Hold a reference on each set across the unlock (nextbsd-kernel#131).
 	 *
-	 * pset was read from port->ip_pset under the port lock and is stable
-	 * only while that lock is held -- ipc_pset_destroy() clears
-	 * port->ip_pset with the port locked. Dropping the lock and THEN
-	 * dereferencing pset is a use-after-free: a concurrent
+	 * The sets are found through port->ip_psets under the port lock and
+	 * are stable only while that lock is held -- ipc_pset_destroy()
+	 * removes the port's membership with the port locked. Dropping the
+	 * lock and THEN dereferencing a set is a use-after-free: a concurrent
 	 * mach_port_mod_refs() on the set can run ipc_pset_destroy(), release
 	 * the last reference and free it, and ipc_pset_signal() below then
 	 * touches freed memory:
@@ -609,22 +624,43 @@ ipc_mqueue_deliver(
 	 *     fault virtual address = 0x488        (~ips_note_lock)
 	 *     ... sys_mach_msg_trap+0x30
 	 *
-	 * Take the reference while still locked, so the set cannot be freed
-	 * under us, and drop it once the signal has been delivered. Nothing
-	 * above returns after this point without going through the release
-	 * below -- the earlier returns all happen before the reference is
-	 * taken.
+	 * Take the references while still locked, so no set can be freed
+	 * under us, and drop each once its signal has been delivered.
+	 * ipc_pset_signal() takes an sx lock, so it can't run under the port
+	 * mutex. Up to IPC_MQUEUE_SIGNAL_SETS sets use the stack; more (no
+	 * known user) need an M_NOWAIT array, and without one only the first
+	 * IPC_MQUEUE_SIGNAL_SETS sets' knotes are signalled.
 	 */
-	if (pset != NULL)
-		ips_reference(pset);
+	nsets = 0;
+	TAILQ_FOREACH(m, &port->ip_psets, ipm_port_link)
+		nsets++;
+	sig = sigbuf;
+	if (nsets > IPC_MQUEUE_SIGNAL_SETS) {
+		sig = malloc(nsets * sizeof(*sig), M_MACH_TMP, M_NOWAIT);
+		if (sig == NULL) {
+			sig = sigbuf;
+			nsets = IPC_MQUEUE_SIGNAL_SETS;
+			printf("mach: port %p is in more port sets than "
+			    "can be signalled now\n", port);
+		}
+	}
+	nsig = 0;
+	TAILQ_FOREACH(m, &port->ip_psets, ipm_port_link) {
+		if (nsig == nsets)
+			break;
+		ips_reference(m->ipm_pset);
+		sig[nsig++] = m->ipm_pset;
+	}
 	ip_unlock(port);
 
 	LAUNCHD_TRACE("deliver enqueued kmsg, no receiver, ip_msgcount=%d", port->ip_msgcount);
 
-	if (pset != NULL) {
-		ipc_pset_signal(pset);
-		ips_release(pset);
+	for (i = 0; i < nsig; i++) {
+		ipc_pset_signal(sig[i]);
+		ips_release(sig[i]);
 	}
+	if (sig != sigbuf)
+		free(sig, M_MACH_TMP);
 
 	TR_IPC_MQEX("exit: wakeup 0x%x", receiver);
 	return MACH_MSG_SUCCESS;
@@ -803,7 +839,7 @@ ipc_mqueue_post_on_thread(
 	ipc_kmsg_rmqueue_first_macro(&mqueue->imq_messages, kmsg);
 	assert(port->ip_msgcount > 0);
 	port->ip_msgcount--;
-	if (port->ip_pset != NULL)
+	if (!TAILQ_EMPTY(&port->ip_psets))
 		mach_psetport_drained++;
 
 	thread->ith_object = (ipc_object_t)port;
@@ -822,6 +858,7 @@ ipc_mqueue_pset_receive(
 	mach_msg_timeout_t	timeout,
 	thread_t thread)
 {
+	struct ipc_pset_member *m;
 	ipc_port_t port;
 	ipc_pset_t pset;
 	int scan_count = 0;
@@ -830,21 +867,39 @@ ipc_mqueue_pset_receive(
 	assert(io_otype(thread->ith_object) == IOT_PORT_SET);
 	LAUNCHD_TRACE("pset_receive enter pset=%p", pset);
 restart:
-	TAILQ_FOREACH(port, &pset->ips_ports, ip_next) {
+	port = NULL;
+	TAILQ_FOREACH(m, &pset->ips_ports, ipm_pset_link) {
+		port = m->ipm_port;
 		scan_count++;
 		LAUNCHD_TRACE("pset_receive scan port=%p msgcount=%d", port, port->ip_msgcount);
 		mtx_assert(&port->port_comm.rcd_io_lock_data, MA_NOTOWNED);
 		assert (port->ip_msgcount >= 0);
 		if (port->ip_msgcount != 0) {
 			if (ip_lock_try(port) == 0) {
+				/*
+				 * Lock order is port, then set. While the
+				 * set is unlocked the port can leave it
+				 * (and be freed): hold a reference and
+				 * check it is still a member.
+				 */
+				ip_reference(port);
 				ips_unlock(pset);
 				ip_lock(port);
 				ips_lock(pset);
+				if (!ipc_pset_member_of(pset, port)) {
+					ip_unlock(port);
+					ip_release(port);
+					goto restart;
+				}
+				/* a member, so not the last reference */
+				ip_release(port);
 			}
 			/* one way or another we have the lock */
 			break;
 		}
 	}
+	if (m == NULL)
+		port = NULL;
 	if (port != NULL && port->ip_msgcount == 0) {
 		mtx_assert(&port->port_comm.rcd_io_lock_data, MA_OWNED);
 		ip_unlock(port);

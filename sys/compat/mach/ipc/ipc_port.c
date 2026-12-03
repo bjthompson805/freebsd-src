@@ -567,22 +567,11 @@ ipc_port_set_seqno(
 	ipc_port_t		port,
 	mach_port_seqno_t	seqno)
 {
-	if (port->ip_pset != IPS_NULL) {
-		ipc_pset_t pset = port->ip_pset;
-
-		ips_lock(pset);
-		if (!ips_active(pset)) {
-			ipc_pset_remove(pset, port);
-			ips_unlock(pset);
-			ips_release(pset);
-			goto no_port_set;
-		} else {
-			port->ip_seqno = seqno;
-		}
-	} else {
-	    no_port_set:
-		port->ip_seqno = seqno;
-	}
+	/*
+	 * A dead set used to stay linked until here (lazy removal); now
+	 * ipc_pset_destroy() takes every member out at once.
+	 */
+	port->ip_seqno = seqno;
 }
 
 /*
@@ -618,17 +607,10 @@ void
 ipc_port_clear_receiver(
 	ipc_port_t	port)
 {
-	ipc_pset_t pset;
-
 	assert(ip_active(port));
 
-	pset = port->ip_pset;
-	if (pset != IPS_NULL) {
-		ips_lock(pset);
-		ipc_pset_remove(pset, port);
-		ips_unlock(pset);
-		ips_release(pset);
-	}
+	/* out of every port set it is in */
+	ipc_pset_remove_all(port, IPS_NULL);
 
 	ipc_port_changed(port, MACH_RCV_PORT_DIED);
 
@@ -662,7 +644,7 @@ ipc_port_init(
 	port->ip_pdrequest = IP_NULL;
 	port->ip_dnrequests = IPR_NULL;
 
-	port->ip_pset = IPS_NULL;
+	TAILQ_INIT(&port->ip_psets);
 	port->ip_seqno = 0;
 	port->ip_msgcount = 0;
 	port->ip_qlimit = MACH_PORT_QLIMIT_DEFAULT;
@@ -1160,7 +1142,7 @@ ipc_port_destroy(
 	/* port->ip_receiver_name is garbage */
 	/* port->ip_receiver/port->ip_destination is garbage */
 	assert(io_otype((ipc_object_t)port) == IOT_PORT);
-	assert(port->ip_pset == IPS_NULL);
+	assert(TAILQ_EMPTY(&port->ip_psets));
 	assert(port->ip_mscount == 0);
 	assert(port->ip_seqno == 0);
 
@@ -1225,7 +1207,7 @@ ipc_port_destroy(
 
 		ip_lock(port);
 		assert(ip_active(port));
-		assert(port->ip_pset == IPS_NULL);
+		assert(TAILQ_EMPTY(&port->ip_psets));
 		assert(port->ip_mscount == 0);
 		assert(port->ip_seqno == 0);
 		assert(port->ip_pdrequest == IP_NULL);

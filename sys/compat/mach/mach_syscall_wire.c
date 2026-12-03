@@ -55,6 +55,10 @@ struct _kernelrpc_mach_port_insert_right_trap_args;
 struct _kernelrpc_mach_port_request_notification_trap_args;
 struct _kernelrpc_mach_port_move_member_trap_args;
 struct _kernelrpc_mach_port_mod_refs_trap_args;
+struct _kernelrpc_mach_port_insert_member_trap_args;
+struct _kernelrpc_mach_port_extract_member_trap_args;
+struct _kernelrpc_mach_port_construct_trap_args;
+struct _kernelrpc_mach_port_destruct_trap_args;
 struct mach_wait_quiet_args;
 struct task_for_pid_args;
 struct task_name_for_pid_args;
@@ -94,6 +98,14 @@ int sys__kernelrpc_mach_port_move_member_trap(struct thread *,
     struct _kernelrpc_mach_port_move_member_trap_args *);
 int sys__kernelrpc_mach_port_mod_refs_trap(struct thread *,
     struct _kernelrpc_mach_port_mod_refs_trap_args *);
+int sys__kernelrpc_mach_port_insert_member_trap(struct thread *,
+    struct _kernelrpc_mach_port_insert_member_trap_args *);
+int sys__kernelrpc_mach_port_extract_member_trap(struct thread *,
+    struct _kernelrpc_mach_port_extract_member_trap_args *);
+int sys__kernelrpc_mach_port_construct_trap(struct thread *,
+    struct _kernelrpc_mach_port_construct_trap_args *);
+int sys__kernelrpc_mach_port_destruct_trap(struct thread *,
+    struct _kernelrpc_mach_port_destruct_trap_args *);
 int sys_mach_wait_quiet(struct thread *, struct mach_wait_quiet_args *);
 int sys_task_for_pid(struct thread *, struct task_for_pid_args *);
 int sys_task_name_for_pid(struct thread *, struct task_name_for_pid_args *);
@@ -303,6 +315,31 @@ sys__kernelrpc_mach_port_mod_refs_trap_guarded(struct thread *td,
 }
 
 /*
+ * xnu's port-set membership and construct/destruct traps (CFRunLoop's
+ * modes, libdispatch) -- need Mach task state; the handlers reach
+ * current_task()->itk_space. On no-Mach-state return
+ * MACH_SEND_INVALID_DEST (0x10000003), as mod_refs, so libsyscall falls
+ * back to the MIG routine.
+ */
+#define	MACH_PORT_TRAP_GUARDED(name)					\
+static int								\
+sys__kernelrpc_mach_port_##name##_trap_guarded(struct thread *td,	\
+    struct _kernelrpc_mach_port_##name##_trap_args *uap)		\
+{									\
+	if (td->td_proc->p_machdata == NULL)				\
+		mach_task_init_lazy(td->td_proc);			\
+	if (td->td_proc->p_machdata == NULL) {				\
+		td->td_retval[0] = 0x10000003;	/* MACH_SEND_INVALID_DEST */ \
+		return (0);						\
+	}								\
+	return (sys__kernelrpc_mach_port_##name##_trap(td, uap));	\
+}
+MACH_PORT_TRAP_GUARDED(insert_member)
+MACH_PORT_TRAP_GUARDED(extract_member)
+MACH_PORT_TRAP_GUARDED(construct)
+MACH_PORT_TRAP_GUARDED(destruct)
+
+/*
  * mach_wait_quiet — block until the device tree quiesces (mach.bus.busy
  * == 0). Unlike the Mach traps above, the handler reaches no Mach
  * task/thread state (it only sleeps on the busystate counter), so no
@@ -488,6 +525,36 @@ static struct sysent _kernelrpc_mach_port_mod_refs_sysent = {
 };
 
 /*
+ * mach_port_insert_member / extract_member: 3 args (target, name, pset);
+ * mach_port_construct: 4 (target, options, context, name);
+ * mach_port_destruct: 4 (target, name, srdelta, guard).
+ */
+static struct sysent _kernelrpc_mach_port_insert_member_sysent = {
+	.sy_narg	= 3,
+	.sy_call	= (sy_call_t *)sys__kernelrpc_mach_port_insert_member_trap_guarded,
+	.sy_auevent	= AUE_NULL,
+	.sy_flags	= 0,
+};
+static struct sysent _kernelrpc_mach_port_extract_member_sysent = {
+	.sy_narg	= 3,
+	.sy_call	= (sy_call_t *)sys__kernelrpc_mach_port_extract_member_trap_guarded,
+	.sy_auevent	= AUE_NULL,
+	.sy_flags	= 0,
+};
+static struct sysent _kernelrpc_mach_port_construct_sysent = {
+	.sy_narg	= 4,
+	.sy_call	= (sy_call_t *)sys__kernelrpc_mach_port_construct_trap_guarded,
+	.sy_auevent	= AUE_NULL,
+	.sy_flags	= 0,
+};
+static struct sysent _kernelrpc_mach_port_destruct_sysent = {
+	.sy_narg	= 4,
+	.sy_call	= (sy_call_t *)sys__kernelrpc_mach_port_destruct_trap_guarded,
+	.sy_auevent	= AUE_NULL,
+	.sy_flags	= 0,
+};
+
+/*
  * mach_wait_quiet sysent. 1 arg: (timeout) — a uint64_t nanosecond
  * budget (0 == wait indefinitely). Backs IOKitWaitQuiet /
  * IOServiceWaitQuiet.
@@ -581,6 +648,15 @@ static struct sysent _kernelrpc_mach_port_move_member_old_sysent;
 static int _kernelrpc_mach_port_mod_refs_offset = NO_SYSCALL;
 static struct sysent _kernelrpc_mach_port_mod_refs_old_sysent;
 
+static int _kernelrpc_mach_port_insert_member_offset = NO_SYSCALL;
+static struct sysent _kernelrpc_mach_port_insert_member_old_sysent;
+static int _kernelrpc_mach_port_extract_member_offset = NO_SYSCALL;
+static struct sysent _kernelrpc_mach_port_extract_member_old_sysent;
+static int _kernelrpc_mach_port_construct_offset = NO_SYSCALL;
+static struct sysent _kernelrpc_mach_port_construct_old_sysent;
+static int _kernelrpc_mach_port_destruct_offset = NO_SYSCALL;
+static struct sysent _kernelrpc_mach_port_destruct_old_sysent;
+
 static int mach_wait_quiet_offset = NO_SYSCALL;
 static struct sysent mach_wait_quiet_old_sysent;
 
@@ -665,6 +741,23 @@ SYSCTL_INT(_mach_syscall, OID_AUTO, mach_port_move_member, CTLFLAG_RD,
 SYSCTL_INT(_mach_syscall, OID_AUTO, mach_port_mod_refs, CTLFLAG_RD,
     &_kernelrpc_mach_port_mod_refs_offset, 0,
     "Dynamically-allocated FreeBSD syscall number for mach_port_mod_refs "
+    "(4-arg syscall; -1 if registration failed)");
+
+SYSCTL_INT(_mach_syscall, OID_AUTO, mach_port_insert_member, CTLFLAG_RD,
+    &_kernelrpc_mach_port_insert_member_offset, 0,
+    "Dynamically-allocated FreeBSD syscall number for mach_port_insert_member "
+    "(3-arg syscall; -1 if registration failed)");
+SYSCTL_INT(_mach_syscall, OID_AUTO, mach_port_extract_member, CTLFLAG_RD,
+    &_kernelrpc_mach_port_extract_member_offset, 0,
+    "Dynamically-allocated FreeBSD syscall number for mach_port_extract_member "
+    "(3-arg syscall; -1 if registration failed)");
+SYSCTL_INT(_mach_syscall, OID_AUTO, mach_port_construct, CTLFLAG_RD,
+    &_kernelrpc_mach_port_construct_offset, 0,
+    "Dynamically-allocated FreeBSD syscall number for mach_port_construct "
+    "(4-arg syscall; -1 if registration failed)");
+SYSCTL_INT(_mach_syscall, OID_AUTO, mach_port_destruct, CTLFLAG_RD,
+    &_kernelrpc_mach_port_destruct_offset, 0,
+    "Dynamically-allocated FreeBSD syscall number for mach_port_destruct "
     "(4-arg syscall; -1 if registration failed)");
 
 SYSCTL_INT(_mach_syscall, OID_AUTO, mach_wait_quiet, CTLFLAG_RD,
@@ -793,6 +886,20 @@ mach_syscall_wire_register(void *arg __unused)
 	wire_one("mach_port_mod_refs", &_kernelrpc_mach_port_mod_refs_offset,
 	    &_kernelrpc_mach_port_mod_refs_sysent,
 	    &_kernelrpc_mach_port_mod_refs_old_sysent);
+	wire_one("mach_port_insert_member",
+	    &_kernelrpc_mach_port_insert_member_offset,
+	    &_kernelrpc_mach_port_insert_member_sysent,
+	    &_kernelrpc_mach_port_insert_member_old_sysent);
+	wire_one("mach_port_extract_member",
+	    &_kernelrpc_mach_port_extract_member_offset,
+	    &_kernelrpc_mach_port_extract_member_sysent,
+	    &_kernelrpc_mach_port_extract_member_old_sysent);
+	wire_one("mach_port_construct", &_kernelrpc_mach_port_construct_offset,
+	    &_kernelrpc_mach_port_construct_sysent,
+	    &_kernelrpc_mach_port_construct_old_sysent);
+	wire_one("mach_port_destruct", &_kernelrpc_mach_port_destruct_offset,
+	    &_kernelrpc_mach_port_destruct_sysent,
+	    &_kernelrpc_mach_port_destruct_old_sysent);
 	wire_one("mach_wait_quiet", &mach_wait_quiet_offset,
 	    &mach_wait_quiet_sysent, &mach_wait_quiet_old_sysent);
 	wire_one("task_for_pid", &task_for_pid_offset,
@@ -829,6 +936,16 @@ mach_syscall_wire_deregister(void *arg __unused)
 	    &task_for_pid_old_sysent);
 	unwire_one("mach_wait_quiet", &mach_wait_quiet_offset,
 	    &mach_wait_quiet_old_sysent);
+	unwire_one("mach_port_destruct", &_kernelrpc_mach_port_destruct_offset,
+	    &_kernelrpc_mach_port_destruct_old_sysent);
+	unwire_one("mach_port_construct", &_kernelrpc_mach_port_construct_offset,
+	    &_kernelrpc_mach_port_construct_old_sysent);
+	unwire_one("mach_port_extract_member",
+	    &_kernelrpc_mach_port_extract_member_offset,
+	    &_kernelrpc_mach_port_extract_member_old_sysent);
+	unwire_one("mach_port_insert_member",
+	    &_kernelrpc_mach_port_insert_member_offset,
+	    &_kernelrpc_mach_port_insert_member_old_sysent);
 	unwire_one("mach_port_mod_refs",
 	    &_kernelrpc_mach_port_mod_refs_offset,
 	    &_kernelrpc_mach_port_mod_refs_old_sysent);

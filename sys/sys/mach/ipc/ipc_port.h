@@ -232,14 +232,20 @@ struct ipc_port {
 	struct ipc_port *ip_pdrequest;
 	struct ipc_port_request *ip_dnrequests;
 
-	struct ipc_pset *ip_pset;
+	/*
+	 * The port sets this port is a member of, any number of them as in
+	 * xnu (CFRunLoop puts one port in the set of every mode it is added
+	 * to). One struct ipc_pset_member (ipc_pset.h) per set, on this list
+	 * and on the set's ips_ports; both lists change only with the port
+	 * and the set locked (port first).
+	 */
+	TAILQ_HEAD(, ipc_pset_member) ip_psets;
 	mach_port_seqno_t ip_seqno;		/* locked by message queue */
 	mach_port_msgcount_t ip_msgcount;
 	mach_port_msgcount_t ip_qlimit;
 	struct ipc_mqueue ip_messages;
 	struct ipc_thread_queue ip_blocked;
 	ipc_port_flags_t ip_flags;
-	TAILQ_ENTRY(ipc_port) ip_next;
 	natural_t ip_sprequests: 1,
 		ip_spimportant:1,
 		ip_impdonation:1,	/* port accepts importance donation */

@@ -399,6 +399,10 @@ typedef struct mach_port_qos {
 #define MPO_INSERT_SEND_RIGHT   0x10	/* Insert a send right for the port */
 #define MPO_STRICT		0x20	/* Apply strict guarding for port */
 #define MPO_DENAP_RECEIVER	0x40	/* Mark the port as App de-nap receiver */
+/* xnu-7195 (macOS 11 SDK) */
+#define MPO_IMMOVABLE_RECEIVE	0x80	/* Mark the port as immovable; protected by the guard context */
+#define MPO_FILTER_MSG		0x100	/* Allow message filtering */
+#define MPO_TG_BLOCK_TRACKING	0x200	/* Track blocking relationship for thread group during sync IPC */
 /*
  * Structure to define optional attributes for a newly
  * constructed port.
