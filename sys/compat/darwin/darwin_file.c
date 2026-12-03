@@ -621,12 +621,80 @@ darwin_mremap_encrypted(struct thread *td __unused, void *argp)
 	return ((uint32_t)a[2] == 0 ? 0 : ENOTSUP);
 }
 
-/* fsgetpath(buf, bufsize, fsid, objid): not supported (no lookup by fsid). */
+/*
+ * fsgetpath(buf, bufsize, fsid, objid), xnu vfs_syscalls.c
+ * fsgetpath_extended/fsgetpath_internal: the volume whose fsid.val[0]
+ * matches (Darwin's st_dev, here too: stat64 gives va_fsid, which is the
+ * mount's f_fsid.val[0]), the object VFS_VGET(objid); the path as the
+ * caller sees it (darwin_path_view); the length returned counts the NUL;
+ * bufsize at most PAGE_SIZE; an unknown volume is ENOTSUP. xnu has a
+ * caller who isn't root pass an access check on the way to the object
+ * (BUILDPATH_CHECKACCESS); here the path is looked up again with the
+ * caller's credentials and must reach the same vnode (my equivalent).
+ */
 int
-darwin_fsgetpath(struct thread *td __unused, void *args __unused)
+darwin_fsgetpath(struct thread *td, void *argp)
 {
+	register_t *a = argp;
+	size_t bufsize = (size_t)a[1];
+	uint64_t objid = (uint64_t)a[3];
+	struct nameidata nd;
+	struct mount *mp;
+	struct vnode *vp;
+	char *path, *freepath;
+	const char *view;
+	int32_t fsid[2];
+	size_t len;
+	int error;
 
-	return (ENOTSUP);
+	if (bufsize == 0 || bufsize > PAGE_SIZE)
+		return (EINVAL);
+	if ((error = copyin((void *)a[2], fsid, sizeof(fsid))) != 0)
+		return (error);
+	mtx_lock(&mountlist_mtx);
+	TAILQ_FOREACH(mp, &mountlist, mnt_list)
+		if ((int32_t)mp->mnt_stat.f_fsid.val[0] == fsid[0])
+			break;
+	if (mp == NULL) {
+		mtx_unlock(&mountlist_mtx);
+		return (ENOTSUP);
+	}
+	/* drops mountlist_mtx */
+	if (vfs_busy(mp, MBF_MNTLSTLOCK) != 0)
+		return (ENOTSUP);
+	error = VFS_VGET(mp, (ino_t)objid, LK_SHARED, &vp);
+	vfs_unbusy(mp);
+	if (error != 0)
+		return (error == EINVAL ? ENOENT : error);
+	VOP_UNLOCK(vp);
+	error = vn_fullpath(vp, &path, &freepath);
+	if (error != 0) {
+		vrele(vp);
+		return (error);
+	}
+	if (td->td_ucred->cr_uid != 0) {
+		NDINIT(&nd, LOOKUP, NOFOLLOW, UIO_SYSSPACE, path);
+		error = namei(&nd);
+		if (error == 0) {
+			if (nd.ni_vp != vp)
+				error = ENOENT;
+			NDFREE_PNBUF(&nd);
+			vrele(nd.ni_vp);
+		}
+	}
+	vrele(vp);
+	if (error == 0) {
+		view = darwin_path_view(path);
+		len = strlen(view) + 1;
+		if (len > bufsize)
+			error = ENOSPC;
+		else
+			error = copyout(view, (void *)a[0], len);
+		if (error == 0)
+			td->td_retval[0] = len;
+	}
+	free(freepath, M_TEMP);
+	return (error);
 }
 
 /* ---- *at calls (xnu syscalls.master 465-475): AT_FDCWD and AT_* differ ---- */
