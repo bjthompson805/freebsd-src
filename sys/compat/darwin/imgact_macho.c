@@ -4,21 +4,27 @@
  * Mach-O image activator: runs arm64 macOS executables (thin or universal)
  * under darwin_sysvec. Modelled on imgact_aout.c / imgact_elf.c.
  *
- * Stage 2: maps the segments and enters the program. dyld is not loaded yet:
- * a binary with LC_UNIXTHREAD is entered at its pc; one with LC_MAIN only
- * when compat.darwin.nodyld=1, straight at main(argc, argv, envp, apple).
+ * The executable's segments are mapped at their addresses, then the dynamic
+ * linker it names (LC_LOAD_DYLINKER, /usr/lib/dyld, found in the Darwin root)
+ * is mapped after it with a slide and entered at its LC_UNIXTHREAD pc, with
+ * the executable's mach_header on top of the stack, as xnu does. Every Darwin
+ * process also gets the commpage.
+ *
+ * Testing without dyld: compat.darwin.nodyld=1 enters LC_MAIN's main() directly.
  */
 
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/endian.h>
 #include <sys/exec.h>
+#include <sys/fcntl.h>
 #include <sys/imgact.h>
 #include <sys/kernel.h>
 #include <sys/lock.h>
 #include <sys/malloc.h>
 #include <sys/module.h>
 #include <sys/mutex.h>
+#include <sys/namei.h>
 #include <sys/proc.h>
 #include <sys/sx.h>
 #include <sys/sysent.h>
@@ -38,10 +44,15 @@ static MALLOC_DEFINE(M_DARWIN, "darwin", "Darwin binary compatibility");
 
 #define	MACHO_MAX_CMDS_SIZE	(1024 * 1024)
 #define	MACHO_MAX_SEGMENTS	64
+/* Darwin's page size on arm64: images are laid out on 16 KiB boundaries. */
+#define	MACHO_SEG_ALIGN		(16 * 1024)
 
+/* One Mach-O file being loaded: the executable or the dynamic linker. */
 struct macho_image {
+	struct image_params *imgp;	/* vp, object, attr, first page */
 	uint64_t	slice_off;
 	uint64_t	slice_size;
+	uint64_t	slide;
 	struct macho_header_64 mh;
 	char		*cmds;
 	const struct macho_segment_command_64 *segs[MACHO_MAX_SEGMENTS];
@@ -55,12 +66,12 @@ struct macho_image {
 };
 
 static int
-macho_read(struct image_params *imgp, void *buf, size_t len, off_t off)
+macho_read(struct macho_image *mi, void *buf, size_t len, off_t off)
 {
 	ssize_t resid;
 	int error;
 
-	error = vn_rdwr(UIO_READ, imgp->vp, buf, len, off, UIO_SYSSPACE,
+	error = vn_rdwr(UIO_READ, mi->imgp->vp, buf, len, off, UIO_SYSSPACE,
 	    IO_NODELOCKED, curthread->td_ucred, NOCRED, &resid, curthread);
 	if (error == 0 && resid != 0)
 		error = ENOEXEC;
@@ -72,14 +83,14 @@ macho_read(struct image_params *imgp, void *buf, size_t len, off_t off)
  * authentication ABI) is not supported.
  */
 static int
-macho_pick_slice(struct image_params *imgp, struct macho_image *mi)
+macho_pick_slice(struct macho_image *mi)
 {
 	const struct macho_fat_header *fh;
 	uint32_t magic, n, i, cputype, sub;
 	bool fat64, saw_arm64e = false;
 	size_t esz;
 
-	fh = (const struct macho_fat_header *)imgp->image_header;
+	fh = (const struct macho_fat_header *)mi->imgp->image_header;
 	magic = be32toh(fh->magic);
 	fat64 = magic == MACHO_FAT_MAGIC_64;
 	n = be32toh(fh->nfat_arch);
@@ -91,7 +102,7 @@ macho_pick_slice(struct image_params *imgp, struct macho_image *mi)
 	if (sizeof(*fh) + n * esz > PAGE_SIZE)
 		return (ENOEXEC);
 	for (i = 0; i < n; i++) {
-		const char *p = imgp->image_header + sizeof(*fh) + i * esz;
+		const char *p = mi->imgp->image_header + sizeof(*fh) + i * esz;
 		uint64_t off, size;
 
 		if (fat64) {
@@ -115,7 +126,7 @@ macho_pick_slice(struct image_params *imgp, struct macho_image *mi)
 			saw_arm64e = true;
 			continue;
 		}
-		if (off + size > (uint64_t)imgp->attr->va_size ||
+		if (off + size > (uint64_t)mi->imgp->attr->va_size ||
 		    (off & PAGE_MASK) != 0)
 			return (ENOEXEC);
 		mi->slice_off = off;
@@ -127,23 +138,44 @@ macho_pick_slice(struct image_params *imgp, struct macho_image *mi)
 	return (ENOEXEC);
 }
 
-/* Reads and checks the load commands; records what the loader needs. */
+/*
+ * Reads the header (picking the arm64 slice of a universal file) and the
+ * load commands, and records what the loader needs. Returns -1 when the file
+ * is not Mach-O at all.
+ */
 static int
-macho_parse(struct image_params *imgp, struct macho_image *mi)
+macho_load_headers(struct macho_image *mi, uint32_t filetype)
 {
 	const struct macho_load_command *lc;
-	uint32_t off, i;
+	uint32_t magic, off, i;
 	int error;
+
+	mi->slice_size = mi->imgp->attr->va_size;
+	magic = *(const uint32_t *)mi->imgp->image_header;
+	if (magic == MACHO_MH_MAGIC_64) {
+		memcpy(&mi->mh, mi->imgp->image_header, sizeof(mi->mh));
+	} else if (be32toh(magic) == MACHO_FAT_MAGIC ||
+	    be32toh(magic) == MACHO_FAT_MAGIC_64) {
+		error = macho_pick_slice(mi);
+		if (error != 0)
+			return (error);
+		error = macho_read(mi, &mi->mh, sizeof(mi->mh), mi->slice_off);
+		if (error != 0)
+			return (error);
+		if (mi->mh.magic != MACHO_MH_MAGIC_64)
+			return (ENOEXEC);
+	} else
+		return (-1);
 
 	if (mi->mh.cputype != MACHO_CPU_TYPE_ARM64 ||
 	    (mi->mh.cpusubtype & MACHO_CPU_SUBTYPE_MASK) ==
 	    MACHO_CPU_SUBTYPE_ARM64E) {
-		uprintf("Mach-O: not an arm64 executable\n");
+		uprintf("Mach-O: not an arm64 image\n");
 		return (ENOEXEC);
 	}
-	if (mi->mh.filetype != MACHO_MH_EXECUTE) {
-		uprintf("Mach-O: file type %u is not MH_EXECUTE\n",
-		    mi->mh.filetype);
+	if (mi->mh.filetype != filetype) {
+		uprintf("Mach-O: file type %u, expected %u\n", mi->mh.filetype,
+		    filetype);
 		return (ENOEXEC);
 	}
 	if (mi->mh.sizeofcmds == 0 || mi->mh.sizeofcmds > MACHO_MAX_CMDS_SIZE ||
@@ -152,7 +184,7 @@ macho_parse(struct image_params *imgp, struct macho_image *mi)
 
 	mi->cmds = malloc(mi->mh.sizeofcmds + 1, M_DARWIN, M_WAITOK);
 	mi->cmds[mi->mh.sizeofcmds] = '\0';	/* terminates dylinker names */
-	error = macho_read(imgp, mi->cmds, mi->mh.sizeofcmds,
+	error = macho_read(mi, mi->cmds, mi->mh.sizeofcmds,
 	    mi->slice_off + sizeof(mi->mh));
 	if (error != 0)
 		return (error);
@@ -224,6 +256,14 @@ macho_parse(struct image_params *imgp, struct macho_image *mi)
 	return (0);
 }
 
+static bool
+macho_is_pagezero(const struct macho_segment_command_64 *sc)
+{
+
+	return (sc->vmaddr == 0 && sc->filesize == 0 && sc->initprot == 0 &&
+	    sc->maxprot == 0);
+}
+
 static vm_prot_t
 macho_prot(int32_t p)
 {
@@ -239,14 +279,15 @@ macho_prot(int32_t p)
 }
 
 /*
- * Maps one segment: whole file pages copy-on-write from the vnode; the
- * segment's last partial file page and its zero-fill tail as anonymous
- * memory, so bytes past filesize read as zero.
+ * Maps one segment at vmaddr + slide: whole file pages copy-on-write from the
+ * vnode; the segment's last partial file page and its zero-fill tail as
+ * anonymous memory, so bytes past filesize read as zero.
  */
 static int
-macho_map_segment(struct image_params *imgp, struct macho_image *mi,
-    vm_map_t map, const struct macho_segment_command_64 *sc)
+macho_map_segment(struct macho_image *mi, vm_map_t map,
+    const struct macho_segment_command_64 *sc)
 {
+	struct image_params *imgp = mi->imgp;
 	vm_object_t object = imgp->object;
 	vm_offset_t start, file_end, end;
 	vm_ooffset_t offset;
@@ -255,8 +296,8 @@ macho_map_segment(struct image_params *imgp, struct macho_image *mi,
 	char *buf;
 	int rv, error;
 
-	start = sc->vmaddr;
-	end = round_page(sc->vmaddr + sc->vmsize);
+	start = sc->vmaddr + mi->slide;
+	end = round_page(start + sc->vmsize);
 	file_end = start + trunc_page(sc->filesize);
 	offset = mi->slice_off + sc->fileoff;
 	prot = macho_prot(sc->initprot);
@@ -288,7 +329,7 @@ macho_map_segment(struct image_params *imgp, struct macho_image *mi,
 	part = sc->filesize & PAGE_MASK;
 	if (part != 0) {
 		buf = malloc(PAGE_SIZE, M_DARWIN, M_WAITOK);
-		error = macho_read(imgp, buf, part, offset + trunc_page(
+		error = macho_read(mi, buf, part, offset + trunc_page(
 		    sc->filesize));
 		if (error == 0)
 			error = copyout(buf, (void *)file_end, part);
@@ -305,56 +346,136 @@ macho_map_segment(struct image_params *imgp, struct macho_image *mi,
 	return (0);
 }
 
+/* Maps every segment but __PAGEZERO; returns the end of the highest one. */
+static int
+macho_map_image(struct macho_image *mi, vm_map_t map, vm_offset_t *hip)
+{
+	vm_offset_t hi = 0;
+	int error, i;
+
+	for (i = 0; i < mi->nsegs; i++) {
+		const struct macho_segment_command_64 *sc = mi->segs[i];
+
+		if (sc->vmsize == 0 || macho_is_pagezero(sc))
+			continue;
+		error = macho_map_segment(mi, map, sc);
+		if (error != 0)
+			return (error);
+		hi = MAX(hi, round_page(sc->vmaddr + mi->slide + sc->vmsize));
+	}
+	*hip = hi;
+	return (0);
+}
+
+/*
+ * Loads the dynamic linker (an MH_DYLINKER, position independent, which
+ * rebases itself) with its lowest segment at `base'. Path lookups go through
+ * the Darwin root (set up by exec_new_vmspace -> darwin_onexec).
+ */
+static int
+macho_load_dylinker(struct proc *p, const char *path, vm_map_t map,
+    vm_offset_t base, uint64_t *entry)
+{
+	struct {
+		struct nameidata nd;
+		struct vattr attr;
+		struct image_params image_params;
+		struct macho_image mi;
+	} *t;
+	struct image_params *imgp;
+	struct macho_image *mi;
+	uint64_t lo;
+	vm_offset_t hi;
+	int error, i;
+
+	t = malloc(sizeof(*t), M_DARWIN, M_WAITOK | M_ZERO);
+	imgp = &t->image_params;
+	mi = &t->mi;
+	imgp->proc = p;
+	imgp->attr = &t->attr;
+	mi->imgp = imgp;
+
+	NDINIT(&t->nd, LOOKUP, ISOPEN | FOLLOW | LOCKSHARED | LOCKLEAF,
+	    UIO_SYSSPACE, path);
+	if ((error = namei(&t->nd)) != 0) {
+		t->nd.ni_vp = NULL;
+		uprintf("Mach-O: dynamic linker %s: error %d\n", path, error);
+		goto out;
+	}
+	NDFREE_PNBUF(&t->nd);
+	imgp->vp = t->nd.ni_vp;
+	error = exec_check_permissions(imgp);
+	if (error != 0)
+		goto out;
+	error = exec_map_first_page(imgp);
+	if (error != 0)
+		goto out;
+	imgp->object = imgp->vp->v_object;
+
+	error = macho_load_headers(mi, MACHO_MH_DYLINKER);
+	if (error == -1)
+		error = ENOEXEC;
+	if (error == 0 && !mi->has_thread)
+		error = ENOEXEC;
+	if (error != 0)
+		goto out;
+
+	lo = UINT64_MAX;
+	for (i = 0; i < mi->nsegs; i++)
+		if (mi->segs[i]->vmsize != 0)
+			lo = MIN(lo, mi->segs[i]->vmaddr);
+	if (lo == UINT64_MAX || (lo & PAGE_MASK) != 0) {
+		error = ENOEXEC;
+		goto out;
+	}
+	mi->slide = base - lo;
+	error = macho_map_image(mi, map, &hi);
+	if (error != 0)
+		goto out;
+	*entry = mi->thread_pc + mi->slide;
+	DARWIN_DPRINTF("dyld %s at %#jx-%#jx, entry %#jx\n", path,
+	    (uintmax_t)base, (uintmax_t)hi, (uintmax_t)*entry);
+out:
+	free(mi->cmds, M_DARWIN);
+	if (imgp->firstpage != NULL)
+		exec_unmap_first_page(imgp);
+	if (t->nd.ni_vp != NULL) {
+		if (imgp->opened)
+			VOP_CLOSE(t->nd.ni_vp, FREAD, curthread->td_ucred,
+			    curthread);
+		if (imgp->textset)
+			VOP_UNSET_TEXT_CHECKED(t->nd.ni_vp);
+		vput(t->nd.ni_vp);
+	}
+	free(t, M_DARWIN);
+	return (error);
+}
+
 static int
 exec_macho_imgact(struct image_params *imgp)
 {
 	struct macho_image *mi;
 	struct vmspace *vmspace;
 	vm_map_t map;
-	uint32_t magic;
-	uint64_t entry, hi;
-	int error, i;
-
-	magic = *(const uint32_t *)imgp->image_header;
-	if (magic != MACHO_MH_MAGIC_64 &&
-	    be32toh(magic) != MACHO_FAT_MAGIC &&
-	    be32toh(magic) != MACHO_FAT_MAGIC_64)
-		return (-1);
+	vm_offset_t hi;
+	uint64_t entry;
+	bool use_dyld;
+	int error;
 
 	mi = malloc(sizeof(*mi), M_DARWIN, M_WAITOK | M_ZERO);
-	mi->slice_size = imgp->attr->va_size;
-	if (magic != MACHO_MH_MAGIC_64) {
-		error = macho_pick_slice(imgp, mi);
-		if (error != 0)
-			goto out;
-		error = macho_read(imgp, &mi->mh, sizeof(mi->mh),
-		    mi->slice_off);
-		if (error != 0)
-			goto out;
-		if (mi->mh.magic != MACHO_MH_MAGIC_64) {
-			error = ENOEXEC;
-			goto out;
-		}
-	} else
-		memcpy(&mi->mh, imgp->image_header, sizeof(mi->mh));
-
-	error = macho_parse(imgp, mi);
+	mi->imgp = imgp;
+	error = macho_load_headers(mi, MACHO_MH_EXECUTE);
 	if (error != 0)
-		goto out;
+		goto out;		/* -1: not Mach-O, let others try */
 
-	if (mi->has_thread) {
+	use_dyld = !mi->has_thread && mi->dylinker != NULL && !darwin_nodyld;
+	if (!mi->has_thread && !use_dyld && mi->dylinker != NULL)
+		DARWIN_DPRINTF("%s: nodyld, entering main() directly\n",
+		    imgp->execpath != NULL ? imgp->execpath : "?");
+	if (mi->has_thread)
 		entry = mi->thread_pc;
-	} else if (mi->dylinker != NULL && !darwin_nodyld) {
-		uprintf("Mach-O: needs %s, which darwin.ko can't load yet "
-		    "(testing: sysctl compat.darwin.nodyld=1)\n", mi->dylinker);
-		error = ENOEXEC;
-		goto out;
-	} else {
+	else
 		entry = mi->text_vmaddr + mi->main_entryoff;
-	}
-	DARWIN_DPRINTF("exec %s: %d segments, entry %#jx, slice %#jx\n",
-	    imgp->execpath != NULL ? imgp->execpath : "?", mi->nsegs,
-	    (uintmax_t)entry, (uintmax_t)mi->slice_off);
 
 	/* As in imgact_aout.c: no vnode lock across the vmspace teardown. */
 	VOP_UNLOCK(imgp->vp);
@@ -366,19 +487,23 @@ exec_macho_imgact(struct image_params *imgp)
 
 	vmspace = imgp->proc->p_vmspace;
 	map = &vmspace->vm_map;
-	hi = 0;
-	for (i = 0; i < mi->nsegs; i++) {
-		const struct macho_segment_command_64 *sc = mi->segs[i];
+	error = macho_map_image(mi, map, &hi);
+	if (error != 0)
+		goto out;
 
-		/* __PAGEZERO: below sv_minuser, so nothing to map. */
-		if (sc->vmsize == 0 || (sc->vmaddr < DARWIN_MINUSER &&
-		    sc->initprot == 0 && sc->filesize == 0))
-			continue;
-		error = macho_map_segment(imgp, mi, map, sc);
+	if (use_dyld) {
+		/* After the executable, as xnu does (without the random slide). */
+		VOP_UNLOCK(imgp->vp);
+		error = macho_load_dylinker(imgp->proc, mi->dylinker, map,
+		    roundup2(hi, MACHO_SEG_ALIGN), &entry);
+		vn_lock(imgp->vp, LK_SHARED | LK_RETRY);
 		if (error != 0)
 			goto out;
-		hi = MAX(hi, round_page(sc->vmaddr + sc->vmsize));
 	}
+
+	error = darwin_commpage_map(map);
+	if (error != 0)
+		goto out;
 
 	/* Darwin has no brk(); the "data" end only feeds procstat. */
 	vmspace->vm_taddr = (caddr_t)(uintptr_t)mi->text_vmaddr;
@@ -390,9 +515,13 @@ exec_macho_imgact(struct image_params *imgp)
 	if (error != 0)
 		goto out;
 
+	DARWIN_DPRINTF("exec %s: %d segments, entry %#jx%s\n",
+	    imgp->execpath != NULL ? imgp->execpath : "?", mi->nsegs,
+	    (uintmax_t)entry, use_dyld ? " (dyld)" : "");
 	imgp->interpreted = 0;
 	imgp->entry_addr = entry;
-	imgp->reloc_base = 0;		/* dyld not entered: no mach_header push */
+	/* dyld finds the executable through the mach_header on the stack. */
+	imgp->reloc_base = use_dyld ? mi->text_vmaddr : 0;
 out:
 	free(mi->cmds, M_DARWIN);
 	free(mi, M_DARWIN);
@@ -430,6 +559,8 @@ darwin_modevent(module_t mod __unused, int type, void *data __unused)
 	case MOD_LOAD:
 		error = darwin_sysvec_init();
 		if (error == 0)
+			error = darwin_commpage_init();
+		if (error == 0)
 			error = exec_register(&macho_execsw);
 		if (error == 0)
 			printf("darwin: Mach-O (arm64) binaries enabled\n");
@@ -438,8 +569,10 @@ darwin_modevent(module_t mod __unused, int type, void *data __unused)
 		if (darwin_procs_running())
 			return (EBUSY);
 		error = exec_unregister(&macho_execsw);
-		if (error == 0)
+		if (error == 0) {
+			darwin_commpage_fini();
 			darwin_sysvec_fini();
+		}
 		return (error);
 	default:
 		return (EOPNOTSUPP);

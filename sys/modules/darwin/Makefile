@@ -1,7 +1,8 @@
 .PATH: ${SRCTOP}/sys/compat/darwin
 
 KMOD=	darwin
-SRCS=	darwin_sysvec.c \
+SRCS=	darwin_commpage.c \
+	darwin_sysvec.c \
 	imgact_macho.c \
 	vnode_if.h
 

@@ -15,11 +15,15 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/exec.h>
+#include <sys/fcntl.h>
+#include <sys/filedesc.h>
 #include <sys/imgact.h>
 #include <sys/kernel.h>
 #include <sys/lock.h>
 #include <sys/mutex.h>
+#include <sys/namei.h>
 #include <sys/proc.h>
+#include <sys/vnode.h>
 #include <sys/signalvar.h>
 #include <sys/syscall.h>
 #include <sys/sysctl.h>
@@ -32,6 +36,7 @@
 
 #include <machine/armreg.h>
 #include <machine/frame.h>
+#include <machine/pcb.h>
 
 #include <compat/darwin/darwin.h>
 
@@ -44,6 +49,14 @@ SYSCTL_INT(_compat_darwin, OID_AUTO, debug, CTLFLAG_RWTUN, &darwin_debug, 0,
     "Log Mach-O execs and unimplemented Darwin calls");
 SYSCTL_INT(_compat_darwin, OID_AUTO, nodyld, CTLFLAG_RWTUN, &darwin_nodyld, 0,
     "Testing: ignore LC_LOAD_DYLINKER and enter LC_MAIN directly");
+
+/*
+ * The Darwin root: absolute paths of Darwin processes are looked up here
+ * first and then in /, as /compat/linux is for Linux ones (pwd_altroot).
+ */
+char darwin_emul_path[MAXPATHLEN] = "/compat/darwin";
+SYSCTL_STRING(_compat_darwin, OID_AUTO, emul_path, CTLFLAG_RWTUN,
+    darwin_emul_path, MAXPATHLEN, "Darwin root (dyld, /usr/lib, /System)");
 
 static struct sysent darwin_sysent[DARWIN_SYS_SIZE];
 static const char *darwin_syscallnames[DARWIN_SYS_SIZE];
@@ -115,7 +128,10 @@ darwin_fetch_syscall_args(struct thread *td)
 		first = 1;
 	}
 	sa->original_code = (u_int)num;
-	if (num > 0 && num < DARWIN_SYS_MAXSYSCALL) {
+	if ((uint64_t)ap[16] == DARWIN_PLATFORM_TRAP_NO) {
+		sa->code = DARWIN_SYS_PLATFORM;
+		sa->callp = &darwin_sysent[DARWIN_SYS_PLATFORM];
+	} else if (num > 0 && num < DARWIN_SYS_MAXSYSCALL) {
 		sa->code = num;
 		sa->callp = &darwin_sysent[num];
 	} else if (num < 0 && -num < DARWIN_MACH_MAXTRAP && first == 0) {
@@ -270,6 +286,96 @@ darwin_exec_setregs(struct thread *td, struct image_params *imgp,
 	}
 }
 
+/* Entering a Darwin image: absolute paths look in the Darwin root first. */
+static int
+darwin_onexec(struct proc *p __unused, struct image_params *imgp __unused)
+{
+	struct nameidata nd;
+	struct thread *td = curthread;
+
+	NDINIT(&nd, LOOKUP, FOLLOW, UIO_SYSSPACE, darwin_emul_path);
+	if (namei(&nd) != 0) {
+		/* No Darwin root: everything resolves in / */
+		pwd_altroot(td, NULL);
+		return (0);
+	}
+	NDFREE_PNBUF(&nd);
+	pwd_altroot(td, nd.ni_vp);
+	vrele(nd.ni_vp);
+	return (0);
+}
+
+/* Leaving a Darwin image (for any image, Darwin's included, which sets it again). */
+static void
+darwin_onexec_old(struct thread *td)
+{
+
+	pwd_altroot(td, NULL);
+}
+
+/*
+ * Platform calls: svc #0x80 with x16 = 0x80000000 and the operation in x3
+ * (xnu's platform_syscall). x0 and x1 are left as they were unless the
+ * operation returns something.
+ */
+static int
+darwin_platform_syscall(struct thread *td, void *argp)
+{
+	register_t *args = argp;
+
+	td->td_retval[0] = args[0];
+	td->td_retval[1] = args[1];
+	switch (args[3]) {
+	case 0:		/* sys_icache_invalidate(addr, len) */
+		/* No range operation needed: CTR_EL0.IDC=1; DIC=0 needs this. */
+		__asm __volatile("dsb ish; ic ialluis; dsb ish; isb" ::: "memory");
+		return (0);
+	case 1:		/* sys_dcache_flush(addr, len) */
+		__asm __volatile("dsb ish" ::: "memory");
+		return (0);
+	case 2:		/* thread_set_tsd_base / set cthread self */
+		td->td_pcb->pcb_tpidrro_el0 = args[0];
+		WRITE_SPECIALREG(tpidrro_el0, args[0]);
+		return (0);
+	case 3:		/* get cthread self */
+		td->td_retval[0] = td->td_pcb->pcb_tpidrro_el0;
+		return (0);
+	default:
+		return (darwin_nosys(td, argp));
+	}
+}
+
+/* Mach fast traps -3 and -4: the timebase is CNTVCT_EL0 with offset 0 (see the commpage). */
+static int
+darwin_mach_absolute_time(struct thread *td, void *args __unused)
+{
+	uint64_t t;
+
+	__asm __volatile("isb; mrs %0, cntvct_el0" : "=r" (t));
+	td->td_retval[0] = t;
+	return (0);
+}
+
+/* mach_timebase_info_trap(info): nanoseconds per tick as numer/denom. */
+static int
+darwin_mach_timebase_info(struct thread *td, void *argp)
+{
+	register_t *args = argp;
+	uint64_t freq, a, b, r;
+	uint32_t tb[2];
+
+	freq = READ_SPECIALREG(cntfrq_el0);
+	if (freq == 0)
+		freq = 1000000000;
+	for (a = 1000000000, b = freq; b != 0; r = a % b, a = b, b = r)
+		;
+	tb[0] = 1000000000 / a;		/* numer */
+	tb[1] = freq / a;		/* denom */
+	/* KERN_SUCCESS, or KERN_INVALID_ADDRESS (1) */
+	td->td_retval[0] = copyout(tb, (void *)args[0], sizeof(tb)) == 0 ? 0 : 1;
+	return (0);
+}
+
 /*
  * No Darwin signal delivery yet: a caught signal ends the process (default
  * actions still work). Entered with the proc lock and ps_mtx held.
@@ -308,6 +414,8 @@ struct sysentvec darwin_sysvec = {
 	.sv_fetch_syscall_args = darwin_fetch_syscall_args,
 	.sv_syscallnames = darwin_syscallnames,
 	.sv_trap	= darwin_trap,
+	.sv_onexec	= darwin_onexec,
+	.sv_onexec_old	= darwin_onexec_old,
 };
 
 /* BSD calls whose FreeBSD implementation already has Darwin's ABI. */
@@ -351,6 +459,16 @@ static const struct {
 	    "_kernelrpc_mach_port_request_notification_trap" },
 };
 
+static void
+darwin_sysent_set(int idx, sy_call_t *fn, int narg, const char *name)
+{
+
+	darwin_sysent[idx].sy_call = fn;
+	darwin_sysent[idx].sy_narg = narg;
+	darwin_sysent[idx].sy_thrcnt = SY_THR_STATIC;
+	darwin_syscallnames[idx] = name;
+}
+
 static int
 darwin_mach_slot(const char *mach)
 {
@@ -374,6 +492,16 @@ darwin_sysvec_init(void)
 		darwin_syscallnames[i] = "#unimplemented";
 	}
 	darwin_syscallnames[0] = "syscall";
+
+	/* Implemented here: platform calls, the fast time traps, the timebase. */
+	darwin_sysent_set(DARWIN_SYS_PLATFORM, darwin_platform_syscall, 4,
+	    "platform_syscall");
+	darwin_sysent_set(DARWIN_MACH_BASE + 3, darwin_mach_absolute_time, 0,
+	    "mach_absolute_time");
+	darwin_sysent_set(DARWIN_MACH_BASE + 4, darwin_mach_absolute_time, 0,
+	    "mach_continuous_time");
+	darwin_sysent_set(DARWIN_MACH_BASE + 89, darwin_mach_timebase_info, 1,
+	    "mach_timebase_info_trap");
 	for (i = 0; i < nitems(darwin_same_abi); i++) {
 		darwin_sysent[darwin_same_abi[i].darwin] =
 		    sysent[darwin_same_abi[i].freebsd];
