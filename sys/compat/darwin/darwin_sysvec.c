@@ -565,6 +565,27 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(478, darwin_bsdthread_ctl, 4, "bsdthread_ctl");
 	darwin_sysent_set(46, darwin_sigaction, 3, "sigaction");
 	darwin_sysent_set(184, darwin_sigreturn, 3, "sigreturn");
+	/* darwin_psynch_glue.c */
+	darwin_sysent_set(297, darwin_psynch_rw_longrdlock, 5,
+	    "psynch_rw_longrdlock");
+	darwin_sysent_set(298, darwin_psynch_rw_yieldwrlock, 5,
+	    "psynch_rw_yieldwrlock");
+	darwin_sysent_set(299, darwin_psynch_rw_nothing, 5,
+	    "psynch_rw_downgrade");
+	darwin_sysent_set(300, darwin_psynch_rw_nothing, 5,
+	    "psynch_rw_upgrade");
+	darwin_sysent_set(301, darwin_psynch_mutexwait, 5, "psynch_mutexwait");
+	darwin_sysent_set(302, darwin_psynch_mutexdrop, 5, "psynch_mutexdrop");
+	darwin_sysent_set(303, darwin_psynch_cvbroad, 7, "psynch_cvbroad");
+	darwin_sysent_set(304, darwin_psynch_cvsignal, 8, "psynch_cvsignal");
+	darwin_sysent_set(305, darwin_psynch_cvwait, 8, "psynch_cvwait");
+	darwin_sysent_set(306, darwin_psynch_rw_rdlock, 5, "psynch_rw_rdlock");
+	darwin_sysent_set(307, darwin_psynch_rw_wrlock, 5, "psynch_rw_wrlock");
+	darwin_sysent_set(308, darwin_psynch_rw_unlock, 5, "psynch_rw_unlock");
+	darwin_sysent_set(309, darwin_psynch_rw_unlock2, 5,
+	    "psynch_rw_unlock2");
+	darwin_sysent_set(312, darwin_psynch_cvclrprepost, 7,
+	    "psynch_cvclrprepost");
 	darwin_sysent_set(360, darwin_bsdthread_create, 5, "bsdthread_create");
 	darwin_sysent_set(361, darwin_bsdthread_terminate, 4,
 	    "bsdthread_terminate");

@@ -50,6 +50,7 @@ struct darwin_pdata {
 	uint64_t	sigtramp;	/* sa_tramp of the last sigaction */
 	uint64_t	sigreturn_token; /* xnu's ps_sigreturn_token */
 	lwpid_t		main_tid;	/* the thread that registered */
+	void		*pthhash;	/* psynch wait queues (darwin_psynch.c) */
 	/* threads with any of xnu's uthread flags below set */
 	LIST_HEAD(, darwin_tdata) tdata;
 };
@@ -129,6 +130,9 @@ darwin_pdata_drop(struct proc *p)
 {
 	struct darwin_pdata *pd;
 
+	/* psynch state first: it reads the hash pointer from pd */
+	_pth_proc_hashdelete(p);
+	darwin_psynch_proc_exit(p);
 	mtx_lock(&darwin_pmtx);
 	if ((pd = darwin_pdata_find(p)) != NULL)
 		LIST_REMOVE(pd, link);
@@ -168,6 +172,7 @@ darwin_pdata_fork(void *arg __unused, struct proc *p1, struct proc *p2,
 		npd->p = p2;
 		/* the forking thread is the child's only, main thread */
 		LIST_INIT(&npd->tdata);
+		npd->pthhash = NULL;	/* a fresh psynch hash, as xnu */
 		npd->main_tid = FIRST_THREAD_IN_PROC(p2) != NULL ?
 		    FIRST_THREAD_IN_PROC(p2)->td_tid : 0;
 		LIST_INSERT_HEAD(PHASH(p2), npd, link);
@@ -484,6 +489,47 @@ darwin_semwait_signal(struct thread *td, void *argp)
 	}
 }
 
+/* The process's psynch hash (xnu: proc_get/set_pthhash). */
+void *
+darwin_proc_get_pthhash(struct proc *p)
+{
+	struct darwin_pdata *pd;
+	void *h = NULL;
+
+	mtx_lock(&darwin_pmtx);
+	if ((pd = darwin_pdata_find(p)) != NULL)
+		h = pd->pthhash;
+	mtx_unlock(&darwin_pmtx);
+	return (h);
+}
+
+/*
+ * Set it, or clear it (h NULL).  A hash is only installed if there is none
+ * yet (two threads' first psynch calls may race): false means the caller's
+ * h wasn't taken.
+ */
+bool
+darwin_proc_set_pthhash(struct proc *p, void *h)
+{
+	struct darwin_pdata *pd;
+	bool set = true;
+
+	if (h == NULL) {
+		mtx_lock(&darwin_pmtx);
+		if ((pd = darwin_pdata_find(p)) != NULL)
+			pd->pthhash = NULL;
+		mtx_unlock(&darwin_pmtx);
+		return (true);
+	}
+	pd = darwin_pdata_get(p);
+	if (pd->pthhash == NULL)
+		pd->pthhash = h;
+	else
+		set = false;
+	mtx_unlock(&darwin_pmtx);
+	return (set);
+}
+
 /*
  * The signal trampoline libSystem registered with sigaction (sa_tramp) and
  * the process's sigreturn token, for darwin_signal.c.  false if the process
@@ -723,6 +769,7 @@ darwin_bsdthread_terminate(struct thread *td, void *argp)
 	if (port != MACH_PORT_NAME_NULL)
 		(void)mach_darwin_port_deallocate(port);
 
+	darwin_psynch_thread_exit(td);
 	umtx_thread_exit(td);
 	if (kern_thr_exit(td) == 0)
 		exit1(td, 0, 0);	/* the last thread */
@@ -828,6 +875,19 @@ darwin_is_cancel_point(u_int code)
 	    (darwin_cancel_map[code / 8] & (1 << (code % 8))) != 0);
 }
 
+/* xnu's uthread_is_cancelled(): a cancel pending and acted on? */
+bool
+darwin_thread_canceled(struct thread *td)
+{
+	int flags;
+
+	if (atomic_load_int(&darwin_cancel_pending) == 0)
+		return (false);
+	flags = darwin_tdata_flags(td->td_proc, td->td_tid);
+	return ((flags & (D_UT_CANCELDISABLE | D_UT_CANCEL |
+	    D_UT_CANCELED)) == D_UT_CANCEL);
+}
+
 /* At syscall entry: whether this call must fail with EINTR (canceled). */
 bool
 darwin_syscall_canceled(struct thread *td, u_int code)
@@ -868,9 +928,14 @@ darwin_pthread_markcancel(struct thread *td, void *argp)
 		return (0);
 	/* proc locked */
 	thread_lock(ttd);
-	/* asleep interruptibly: in the syscall td_sa names */
+	/*
+	 * Asleep interruptibly in the syscall td_sa names: a cancellation
+	 * point, or psynch_cvwait (305), which xnu's thread_abort_safely()
+	 * reaches too (pthread_cond_wait is one).
+	 */
 	if (TD_ON_SLEEPQ(ttd) && (ttd->td_flags & TDF_SINTR) != 0 &&
-	    darwin_is_cancel_point(ttd->td_sa.code))
+	    (darwin_is_cancel_point(ttd->td_sa.code) ||
+	    ttd->td_sa.code == 305))
 		sleepq_abort(ttd, EINTR);	/* unlocks the thread */
 	else
 		thread_unlock(ttd);

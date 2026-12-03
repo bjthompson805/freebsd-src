@@ -4,11 +4,17 @@ KMOD=	darwin
 SRCS=	darwin_commpage.c \
 	darwin_file.c \
 	darwin_proc.c \
+	darwin_psynch.c \
+	darwin_psynch_glue.c \
 	darwin_pthread.c \
 	darwin_signal.c \
 	darwin_sysvec.c \
 	darwin_ulock.c \
 	imgact_macho.c \
 	vnode_if.h
+
+# Apple's libpthread kern_synch.c, kept close to its text: its %llx for
+# uint64_t and unused counters are harmless on LP64.
+CWARNFLAGS.darwin_psynch.c=	-Wno-format -Wno-unused-but-set-variable
 
 .include <bsd.kmod.mk>
