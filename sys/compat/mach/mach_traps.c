@@ -125,25 +125,8 @@ sys_mach_msg_trap(struct thread *td __unused, struct mach_msg_trap_args *uap)
 	uap0.rcv_msg = NULL;
 	return (sys_mach_msg_overwrite_trap(td, &uap0));
 }
-	
-int
-sys_semaphore_wait_trap(struct thread *td, struct semaphore_wait_trap_args *uap)
-	UNSUPPORTED;
 
-int
-sys_semaphore_signal_trap(struct thread *td, struct semaphore_signal_trap_args *uap)
-	UNSUPPORTED;
-int
-sys_semaphore_wait_signal_trap(struct thread *td, struct semaphore_wait_signal_trap_args *uap)
-	UNSUPPORTED;
-
-int
-sys_semaphore_signal_thread_trap(struct thread *td, struct semaphore_signal_thread_trap_args *uap)
-	UNSUPPORTED;
-
-int
-sys_semaphore_signal_all_trap(struct thread *td, struct semaphore_signal_all_trap_args *uap)
-	UNSUPPORTED;
+/* The semaphore traps are in mach_semaphore.c. */
 
 /*
  * task_for_pid (nextbsd-kernel#298): put a send right to pid's task port in

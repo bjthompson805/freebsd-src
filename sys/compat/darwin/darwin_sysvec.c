@@ -576,6 +576,25 @@ darwin_sysvec_init(void)
 	    "_kernelrpc_mach_vm_protect_trap");
 	darwin_sysent_set(DARWIN_MACH_BASE + 15, darwin_mach_vm_map, 6,
 	    "_kernelrpc_mach_vm_map_trap");
+	/* Mach semaphores, from mach.ko (mach_semaphore.c) */
+	darwin_sysent_set(DARWIN_MACH_BASE + 33, sys_semaphore_signal_trap, 1,
+	    "semaphore_signal_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 34, sys_semaphore_signal_all_trap,
+	    1, "semaphore_signal_all_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 35,
+	    sys_semaphore_signal_thread_trap, 2, "semaphore_signal_thread_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 36, sys_semaphore_wait_trap, 1,
+	    "semaphore_wait_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 37, sys_semaphore_wait_signal_trap,
+	    2, "semaphore_wait_signal_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 38, sys_semaphore_timedwait_trap,
+	    3, "semaphore_timedwait_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 39,
+	    sys_semaphore_timedwait_signal_trap, 4,
+	    "semaphore_timedwait_signal_trap");
+	darwin_sysent_set(334, darwin_semwait_signal, 6, "__semwait_signal");
+	darwin_sysent_set(423, darwin_semwait_signal, 6,
+	    "__semwait_signal_nocancel");
 	for (i = 0; i < nitems(darwin_same_abi); i++) {
 		darwin_sysent[darwin_same_abi[i].darwin] =
 		    sysent[darwin_same_abi[i].freebsd];
@@ -591,7 +610,7 @@ darwin_sysvec_init(void)
 			continue;
 		darwin_sysent[DARWIN_MACH_BASE + darwin_mach_traps[i].trap] =
 		    sysent[slot];
-		/* COMPAT_MACH is built in, so its entries can't go away. */
+		/* mach.ko can't unload before darwin.ko (MODULE_DEPEND). */
 		darwin_sysent[DARWIN_MACH_BASE + darwin_mach_traps[i].trap].
 		    sy_thrcnt = SY_THR_STATIC;
 		darwin_syscallnames[DARWIN_MACH_BASE +

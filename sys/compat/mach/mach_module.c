@@ -51,6 +51,9 @@
 #include <sys/selinfo.h>
 #include <sys/event.h>
 
+/* td's Mach thread, ABI-checked (mach_thread.c). */
+thread_t mach_td_thread(struct thread *td);
+
 
 
 
@@ -277,6 +280,7 @@ static struct syscall_helper_data osx_syscalls[] = {
 	SYSCALL_INIT_HELPER(semaphore_signal_thread_trap),
 	SYSCALL_INIT_HELPER(semaphore_wait_trap),
 	SYSCALL_INIT_HELPER(semaphore_wait_signal_trap),
+	SYSCALL_INIT_HELPER(semaphore_timedwait_trap),
 	SYSCALL_INIT_HELPER(semaphore_timedwait_signal_trap),
 	SYSCALL_INIT_HELPER(_kernelrpc_mach_port_guard_trap),
 	SYSCALL_INIT_HELPER(_kernelrpc_mach_port_unguard_trap),
@@ -353,19 +357,22 @@ mach_mod_init(void)
  * m5: whether any process or thread still has Mach state. mach.ko can only
  * go once there is none: its zones and the hooks that tear that state down
  * on exit go with it. darwin.ko depends on mach.ko, so Darwin processes are
- * gone before this is asked.
+ * gone before this is asked. A dead task (itk_self == IP_NULL: an exited
+ * process, a zombie) doesn't count; task_sysuninit() frees those.
  */
 static bool
 mach_state_in_use(void)
 {
 	struct proc *p;
 	struct thread *td;
+	task_t task;
 	bool busy = false;
 
 	sx_slock(&allproc_lock);
 	FOREACH_PROC_IN_SYSTEM(p) {
 		PROC_LOCK(p);
-		if (mach_proc_task(p) != TASK_NULL)
+		task = mach_proc_task(p);
+		if (task != TASK_NULL && task->itk_self != IP_NULL)
 			busy = true;
 		FOREACH_THREAD_IN_PROC(p, td)
 			if (mach_td_thread(td) != THREAD_NULL)

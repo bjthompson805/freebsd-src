@@ -369,3 +369,70 @@ darwin_sigaction(struct thread *td, void *argp)
 	}
 	return (error);
 }
+
+/*
+ * __semwait_signal(cond_sem, mutex_sem, timeout, relative, tv_sec, tv_nsec)
+ * and __semwait_signal_nocancel (334, 423), as xnu's bsd/kern/kern_sig.c:
+ * wait on the Mach semaphore cond_sem, first signalling mutex_sem if it is
+ * not 0, for at most the (relative or absolute) time given.  Seconds that
+ * don't fit in 32 bits are cut to 0xFFFFFFFF, and a wait that then succeeds
+ * reports EINTR.  Pthread cancellation isn't implemented yet, so 334 is
+ * the same as 423.
+ */
+#define	D_KERN_SUCCESS			0
+#define	D_KERN_ABORTED			14
+#define	D_KERN_OPERATION_TIMED_OUT	49
+
+int
+darwin_semwait_signal(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	uint32_t cond_sem = (uint32_t)a[0], mutex_sem = (uint32_t)a[1];
+	int64_t sec = (int64_t)a[4];
+	int32_t nsec = (int32_t)a[5];
+	struct timespec now;
+	uint32_t then_sec = 0;
+	int32_t then_nsec = 0;
+	int flags = 0, truncated = 0, kr;
+
+	if ((int)a[2] != 0) {
+		if ((sec & 0xFFFFFFFF00000000LL) != 0) {
+			sec = 0xFFFFFFFF;
+			nsec = 0;
+			truncated = 1;
+		}
+		if ((int)a[3] != 0) {
+			then_sec = (uint32_t)sec;
+			then_nsec = nsec;
+		} else {
+			nanotime(&now);
+			if (now.tv_sec == sec ? now.tv_nsec > nsec :
+			    now.tv_sec > sec) {
+				then_sec = 0;
+				then_nsec = 0;
+			} else {
+				then_sec = (uint32_t)(sec - now.tv_sec);
+				then_nsec = (int32_t)(nsec - now.tv_nsec);
+				if (then_nsec < 0) {
+					then_nsec += 1000000000;
+					then_sec--;
+				}
+			}
+		}
+		flags |= DARWIN_SEMA_WAIT_TIMED;
+	}
+	if (mutex_sem != 0)
+		flags |= DARWIN_SEMA_WAIT_SIGNAL;
+	kr = semaphore_wait_names(cond_sem, mutex_sem, flags, then_sec,
+	    then_nsec);
+	switch (kr) {
+	case D_KERN_SUCCESS:
+		return (truncated ? EINTR : 0);
+	case D_KERN_ABORTED:
+		return (EINTR);
+	case D_KERN_OPERATION_TIMED_OUT:
+		return (ETIMEDOUT);
+	default:
+		return (EINVAL);
+	}
+}

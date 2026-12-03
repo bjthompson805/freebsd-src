@@ -36,35 +36,14 @@
 #include <sys/mach/ipc/ipc_voucher.h>
 #include <sys/mach/task.h>
 
-ipc_port_t
-convert_clock_ctrl_to_port(mach_clock_t clock)
-{
-	return (NULL);
-}
-
-ipc_port_t
-convert_clock_to_port(mach_clock_t clock)
-{
-	return (NULL);
-}
+/*
+ * Clock and semaphore conversions are with their objects, in mach_clock.c
+ * and mach_semaphore.c.
+ */
 
 vm_map_t
 convert_port_entry_to_map(ipc_port_t port)
 {
-	return (NULL);
-}
-
-
-mach_clock_t
-convert_port_to_clock(ipc_port_t port)
-{
-	return (NULL);
-}
-
-semaphore_t
-convert_port_to_semaphore(ipc_port_t port)
-{
-
 	return (NULL);
 }
 
@@ -83,13 +62,6 @@ convert_port_to_task_suspension_token(ipc_port_t port)
 
 ipc_voucher_t
 convert_port_to_voucher(ipc_port_t port)
-{
-
-	return (NULL);
-}
-
-ipc_port_t
-convert_semaphore_to_port(semaphore_t sema)
 {
 
 	return (NULL);

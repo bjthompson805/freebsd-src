@@ -25,4 +25,11 @@ CFLAGS+=	-DCOMPAT_MACH -DMACH_INTERNAL= -DAUDIT -I${SRCTOP}/sys/apple \
 		-include ${SRCTOP}/sys/compat/mach/compat_shim.h
 WERROR=
 
+# What darwin.ko calls directly (compat/darwin/darwin.h).
+EXPORT_SYMS=	semaphore_wait_names \
+		sys_semaphore_signal_trap sys_semaphore_signal_all_trap \
+		sys_semaphore_signal_thread_trap sys_semaphore_wait_trap \
+		sys_semaphore_wait_signal_trap sys_semaphore_timedwait_trap \
+		sys_semaphore_timedwait_signal_trap
+
 .include <bsd.kmod.mk>

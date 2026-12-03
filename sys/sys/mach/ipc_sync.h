@@ -47,5 +47,6 @@ kern_return_t	port_name_to_semaphore(
 
 extern  void            semaphore_reference     (semaphore_t semaphore);
 extern  void            semaphore_dereference   (semaphore_t semaphore);
+extern  boolean_t       semaphore_notify        (mach_msg_header_t *msg);
 
 #endif /* _KERN_IPC_SYNC_H_ */

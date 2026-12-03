@@ -135,6 +135,7 @@
 #include <sys/mach/ipc/ipc_kmsg.h>
 #include <sys/mach/ipc/ipc_port.h>
 #include <sys/mach/ipc/ipc_thread.h>
+#include <sys/mach/ipc_sync.h>
 
 #define vm_object_destroy(a)
 
@@ -534,6 +535,9 @@ ipc_kobject_notify(
 
 		case IKOT_MASTER_DEVICE:
 		return ds_master_notify(request_header);
+
+		case IKOT_SEMAPHORE:		/* mach_semaphore.c */
+		return semaphore_notify(request_header);
 
 		default:
                 return FALSE;

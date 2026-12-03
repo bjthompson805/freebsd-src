@@ -86,26 +86,7 @@ MALLOC_DEFINE(M_MACH_KALLOC, "mach kalloc", "mach compatibility subsystem kalloc
 MALLOC_DEFINE(M_MACH_VM, "mach vm", "mach compatibility subsystem vm");
 #endif
 
-int
-sys_semaphore_timedwait_trap(struct thread *td, struct semaphore_timedwait_trap_args *uap)
-{
-
-	MDPRINTF(("%s(0x%x, %d, %d);\n",
-			 __FUNCTION__, uap->wait_name, uap->sec, uap->nsec));
-	return (ENOSYS);
-}
-
-
-int
-sys_semaphore_timedwait_signal_trap(struct thread *td, struct semaphore_timedwait_signal_trap_args *uap)
-{
-
-	MDPRINTF(("%s(0x%x, 0x%x, %d, %d);\n", __FUNCTION__,
-	    uap->wait_name, uap->signal_name, uap->sec,
-	    uap->nsec));
-	return (ENOSYS);
-}
-
+/* semaphore_timedwait_trap and _signal_trap are in mach_semaphore.c. */
 
 int
 sys_pid_for_task(struct thread *td, struct pid_for_task_args *uap)

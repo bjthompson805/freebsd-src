@@ -44,13 +44,7 @@ host_create_mach_voucher(
 )
 UNSUPPORTED;
 
-int
-host_get_clock_service(
-	host_t host,
-	clock_id_t clock_id,
-	clock_serv_t *clock_serv
-)
-UNSUPPORTED;
+/* host_get_clock_service is in mach_clock.c. */
 
 /*
  * host_info / host_statistics (nextbsd-userland#93, group 6).

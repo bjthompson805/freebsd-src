@@ -191,6 +191,7 @@ task_create_internal(
 	/* one ref for just being alive; one for our caller */
 	new_task->ref_count = 2;
 	new_task->semaphores_owned = 0;
+	new_task->active = TRUE;	/* as xnu's task_create_internal() */
 
 	ipc_task_create(new_task);
 
@@ -1233,18 +1234,70 @@ mach_task_setup(task_t task, struct proc *p)
 	task->itk_uniqueid = atomic_fetchadd_long(&task_uniqueid, 1) + 1;
 }
 
+/*
+ * m5 (mach.ko unload): every task allocated is on mach_all_tasks, so that
+ * unload can free them and clear the proc structs that still point at them
+ * (struct proc is type-stable: a cached one keeps its last owner's task).
+ * A dead task that no proc struct points at any more is on mach_free_tasks
+ * and is reused before a new one is allocated; like the in-place reuse
+ * above, that keeps the memory of a task a stale reference may name.
+ */
+static LIST_HEAD(, mach_task) mach_all_tasks =
+    LIST_HEAD_INITIALIZER(mach_all_tasks);
+static LIST_HEAD(, mach_task) mach_free_tasks =
+    LIST_HEAD_INITIALIZER(mach_free_tasks);
+static struct mtx mach_tasks_mtx;
+MTX_SYSINIT(mach_tasks, &mach_tasks_mtx, "mach task lists", MTX_DEF);
+
+static void mach_task_recycle(task_t task, struct proc *p);
+
 static task_t
 mach_task_alloc(struct proc *p, int flags)
 {
 	task_t task;
+
+	mtx_lock(&mach_tasks_mtx);
+	task = LIST_FIRST(&mach_free_tasks);
+	if (task != NULL)
+		LIST_REMOVE(task, task_free);
+	mtx_unlock(&mach_tasks_mtx);
+	if (task != NULL) {
+		mach_task_recycle(task, p);
+		return (task);
+	}
 
 	task = uma_zalloc(task_zone, flags | M_ZERO);
 	if (task == NULL)
 		return (NULL);
 	mach_mutex_init(&task->lock, "ETAP_THREAD_TASK_NEW");
 	mach_mutex_init(&task->itk_lock_data, "ETAP_THREAD_TASK_ITK");
+	mtx_lock(&mach_tasks_mtx);
+	LIST_INSERT_HEAD(&mach_all_tasks, task, task_all);
+	mtx_unlock(&mach_tasks_mtx);
 	mach_task_setup(task, p);
 	return (task);
+}
+
+/*
+ * m5: p (a new process, at fork) has nothing to inherit, so it starts with
+ * no Mach state, as a process that predates mach.ko; the first Mach call
+ * gives it a task (mach_task_init_lazy).  The dead task its proc struct
+ * still carries goes to mach_free_tasks.  Without this every new process on
+ * a reused proc struct got a live task, and mach.ko could not be unloaded
+ * while any of them ran.
+ */
+static void
+mach_task_detach(struct proc *p)
+{
+	task_t task;
+
+	task = p->p_machdata;
+	mach_task_exit(task);
+	p->p_machdata = NULL;
+	task->itk_p = NULL;
+	mtx_lock(&mach_tasks_mtx);
+	LIST_INSERT_HEAD(&mach_free_tasks, task, task_free);
+	mtx_unlock(&mach_tasks_mtx);
 }
 
 /*
@@ -1268,6 +1321,12 @@ mach_task_exit(task_t task)
 	 */
 	task_importance_drop_spawn_attrs(task);
 	task_lock(task);
+	/*
+	 * As xnu's task_terminate_internal(): no new semaphores from here on
+	 * (semaphore_create checks this under the task lock), so the
+	 * semaphore list is empty after task_synchronizer_destroy_all().
+	 */
+	task->active = FALSE;
 	task->imp_receiver = 0;
 	task->task_imp_assertcnt = 0;
 	task->task_imp_externcnt = 0;
@@ -1536,15 +1595,9 @@ mach_task_fork_bsport(void *arg __unused, struct proc *p1, struct proc *p2,
 	}
 	/* From here on both p1 and p2 are native (p2 has p1's sysent). */
 
-	/*
-	 * Otherwise reset it now, before the parent checks below, so the child
-	 * starts with a fresh space and task port even when there is nothing
-	 * to inherit.
-	 */
-	if ((child_task = mach_proc_task(p2)) != TASK_NULL)
-		mach_task_recycle(child_task, p2);
-
 	parent_task = mach_proc_task(p1);
+	if (parent_task != TASK_NULL && parent_task->itk_self == IP_NULL)
+		parent_task = TASK_NULL;	/* a dead task: nothing in it */
 	if (mach_debug_enable)
 		printf("[T39-fork] p1=%s(%d) -> p2=%s(%d) parent_task=%p "
 		    "itk_bootstrap=%p\n",
@@ -1552,8 +1605,20 @@ mach_task_fork_bsport(void *arg __unused, struct proc *p1, struct proc *p2,
 		    parent_task,
 		    parent_task ? (void *)parent_task->itk_bootstrap : NULL);
 
-	if (parent_task == NULL)
-		return; /* parent has no Mach state — nothing to inherit */
+	if (parent_task == NULL) {
+		/* Nothing to inherit: the child starts without Mach state (m5). */
+		if (mach_proc_task(p2) != TASK_NULL)
+			mach_task_detach(p2);
+		return;
+	}
+
+	/*
+	 * Otherwise reset it now, before the parent checks below, so the child
+	 * starts with a fresh space and task port even when there is nothing
+	 * to inherit.
+	 */
+	if ((child_task = mach_proc_task(p2)) != TASK_NULL)
+		mach_task_recycle(child_task, p2);
 
 	/*
 	 * Out-of-tree fix (nextbsd-kernel#66): p_machdata being set does NOT mean
@@ -1672,17 +1737,40 @@ static void task_importance_sched_drain(void);
 
 /*
  * m5: unload of mach.ko. mach_module.c refuses the unload while any process
- * still has a Mach task, so the zone holds no tasks here.
+ * has a live Mach task, so every task here is dead: one a cached or zombie
+ * proc struct still points at, or one on mach_free_tasks.  Clear those
+ * pointers (a reload would otherwise find tasks in a destroyed zone), drop
+ * the space reference ipc_space_destroy() left each of them, and free them.
+ * This runs at SI_SUB_INTRINSIC, before the IPC zones (SI_SUB_KLD) go.
  */
 static void
 task_sysuninit(void *arg __unused)
 {
+	task_t task, next;
+	struct proc *p;
+	ipc_space_t space;
 
 	EVENTHANDLER_DEREGISTER(process_fork, mach_fork_eh_tag);
 	task_importance_sched_drain();
+	mtx_lock(&mach_tasks_mtx);
+	LIST_INIT(&mach_free_tasks);
+	LIST_FOREACH_SAFE(task, &mach_all_tasks, task_all, next) {
+		LIST_REMOVE(task, task_all);
+		p = task->itk_p;
+		if (p != NULL && p->p_machdata == task)
+			p->p_machdata = NULL;
+		space = task->itk_space;
+		task->itk_space = IS_NULL;
+		if (space != IS_NULL)
+			is_release(space);
+		mtx_destroy(&task->lock);
+		mtx_destroy(&task->itk_lock_data);
+		uma_zfree(task_zone, task);
+	}
+	mtx_unlock(&mach_tasks_mtx);
 	uma_zdestroy(task_zone);
 }
-SYSUNINIT(mach_task, SI_SUB_KLD, SI_ORDER_ANY, task_sysuninit, NULL);
+SYSUNINIT(mach_task, SI_SUB_INTRINSIC, SI_ORDER_FIRST, task_sysuninit, NULL);
 
 /*
  * Importance donation accounting (nextbsd#539 part D).

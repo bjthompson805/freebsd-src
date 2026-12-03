@@ -6,8 +6,9 @@ arm64 macOS Mach-O programs natively: Apple's dyld and libSystem, built by
 talk to this kernel through Darwin's own system call ABI. No Linux layer and
 no user-space server are involved.
 
-Work in progress: dyld loads libSystem and runs its initializers; libc's
-start-up needs Mach clock and semaphore support next.
+Work in progress: a dynamically linked C program (dyld, libSystem, printf,
+malloc, nanosleep) runs, with Mach IPC, semaphores and clock services.
+Threads (`bsdthread_create`, thread ports, `__pthread_kill`) are next.
 
 ## Pieces
 

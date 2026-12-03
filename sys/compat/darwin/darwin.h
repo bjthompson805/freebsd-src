@@ -65,6 +65,23 @@ void	darwin_pdata_exec(struct proc *p);
 int	darwin_bsdthread_register(struct thread *, void *);
 int	darwin_bsdthread_ctl(struct thread *, void *);
 int	darwin_sigaction(struct thread *, void *);
+int	darwin_semwait_signal(struct thread *, void *);
+
+/*
+ * From mach.ko (compat/mach/mach_semaphore.c), which darwin.ko depends on.
+ * The flags must match its SEMA_WAIT_*.
+ */
+#define	DARWIN_SEMA_WAIT_SIGNAL	0x1
+#define	DARWIN_SEMA_WAIT_TIMED	0x2
+int	semaphore_wait_names(uint32_t wait_name, uint32_t signal_name,
+	    int flags, unsigned int sec, int nsec);
+int	sys_semaphore_signal_trap(struct thread *, void *);
+int	sys_semaphore_signal_all_trap(struct thread *, void *);
+int	sys_semaphore_signal_thread_trap(struct thread *, void *);
+int	sys_semaphore_wait_trap(struct thread *, void *);
+int	sys_semaphore_wait_signal_trap(struct thread *, void *);
+int	sys_semaphore_timedwait_trap(struct thread *, void *);
+int	sys_semaphore_timedwait_signal_trap(struct thread *, void *);
 
 /* darwin_proc.c */
 const char *darwin_path_view(const char *path);

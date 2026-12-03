@@ -37,6 +37,9 @@
  */
 #define	REALTIME_CLOCK	0		/* required for all systems */
 #define BATTERY_CLOCK	1		/* optional */
+/* xnu's (osfmk/mach/clock_types.h), the ones host_get_clock_service serves */
+#define	SYSTEM_CLOCK	0
+#define	CALENDAR_CLOCK	1
 #define HIGHRES_CLOCK	2		/* optional */
 
 /* Any number of distributed clocks may be defined. */

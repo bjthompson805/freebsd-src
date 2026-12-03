@@ -198,6 +198,7 @@
 #include <sys/param.h>
 #include <sys/lock.h>
 #include <sys/mutex.h>
+#include <sys/queue.h>
 
 #include <sys/mach/port.h>
 #include <sys/mach/time_value.h>
@@ -325,7 +326,15 @@ typedef struct mach_task {
 	 */
 	int		task_imp_sched_bg;
 	int		task_imp_sched_nice;
-	
+
+	/*
+	 * m5 (mach.ko unload): every task allocated, and the dead ones no
+	 * proc struct points at, kept for reuse (kern/task.c).  Protected by
+	 * mach_tasks_mtx.
+	 */
+	LIST_ENTRY(mach_task) task_all;
+	LIST_ENTRY(mach_task) task_free;
+
 #ifdef notyet	/* Active activations in this task */
 	queue_head_t	thr_acts;	/* list of thread_activations */
 	int		thr_act_count;
