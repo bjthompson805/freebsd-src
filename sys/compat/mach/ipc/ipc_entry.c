@@ -996,6 +996,8 @@ ipc_entry_exec_hook(void *arg __unused, struct proc *p,
 			mach_thread_exit(td);
 }
 
+static eventhandler_tag ipc_entry_exit_tag, ipc_entry_exec_tag;
+
 static void
 ipc_entry_sysinit(void *arg __unused)
 {
@@ -1009,11 +1011,23 @@ ipc_entry_sysinit(void *arg __unused)
 	 * the original Phase B bisect is guarded inside
 	 * ipc_entry_list_close (the p_machdata == NULL early return).
 	 */
-	EVENTHANDLER_REGISTER(process_exit, ipc_entry_exit_hook, NULL, EVENTHANDLER_PRI_ANY);
-	EVENTHANDLER_REGISTER(process_exec, ipc_entry_exec_hook, NULL, EVENTHANDLER_PRI_ANY);
+	ipc_entry_exit_tag = EVENTHANDLER_REGISTER(process_exit,
+	    ipc_entry_exit_hook, NULL, EVENTHANDLER_PRI_ANY);
+	ipc_entry_exec_tag = EVENTHANDLER_REGISTER(process_exec,
+	    ipc_entry_exec_hook, NULL, EVENTHANDLER_PRI_ANY);
 }
 
 SYSINIT(ipc_entry, SI_SUB_KLD, SI_ORDER_ANY, ipc_entry_sysinit, NULL);
+
+/* m5: unload of mach.ko (see mach_module.c). */
+static void
+ipc_entry_sysuninit(void *arg __unused)
+{
+
+	EVENTHANDLER_DEREGISTER(process_exit, ipc_entry_exit_tag);
+	EVENTHANDLER_DEREGISTER(process_exec, ipc_entry_exec_tag);
+}
+SYSUNINIT(ipc_entry, SI_SUB_KLD, SI_ORDER_ANY, ipc_entry_sysuninit, NULL);
 
 #if	MACH_KDB
 #include <ddb/db_output.h>

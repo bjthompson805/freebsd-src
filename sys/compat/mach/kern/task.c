@@ -1668,6 +1668,22 @@ task_sysinit(void *arg __unused)
 /* before SI_SUB_INTRINSIC and after SI_SUB_EVENTHANDLER */
 SYSINIT(mach_thread, SI_SUB_KLD, SI_ORDER_ANY, task_sysinit, NULL);
 
+static void task_importance_sched_drain(void);
+
+/*
+ * m5: unload of mach.ko. mach_module.c refuses the unload while any process
+ * still has a Mach task, so the zone holds no tasks here.
+ */
+static void
+task_sysuninit(void *arg __unused)
+{
+
+	EVENTHANDLER_DEREGISTER(process_fork, mach_fork_eh_tag);
+	task_importance_sched_drain();
+	uma_zdestroy(task_zone);
+}
+SYSUNINIT(mach_task, SI_SUB_KLD, SI_ORDER_ANY, task_sysuninit, NULL);
+
 /*
  * Importance donation accounting (nextbsd#539 part D).
  *
@@ -2252,6 +2268,14 @@ static int mach_importance_sched;
 static void task_importance_sched_walk(void *arg, int pending);
 static struct task task_imp_sched_task =
     TASK_INITIALIZER(0, task_importance_sched_walk, NULL);
+
+/* m5: no walk may be pending or running once mach.ko is unloaded. */
+static void
+task_importance_sched_drain(void)
+{
+
+	taskqueue_drain(taskqueue_thread, &task_imp_sched_task);
+}
 
 static int
 sysctl_mach_importance_sched(SYSCTL_HANDLER_ARGS)

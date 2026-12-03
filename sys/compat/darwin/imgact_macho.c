@@ -589,3 +589,5 @@ static moduledata_t darwin_mod = {
 };
 DECLARE_MODULE(darwin, darwin_mod, SI_SUB_EXEC, SI_ORDER_ANY);
 MODULE_VERSION(darwin, 1);
+/* Mach traps come from mach.ko's syscall slots; its state must outlive ours. */
+MODULE_DEPEND(darwin, mach, 1, 1, 1);

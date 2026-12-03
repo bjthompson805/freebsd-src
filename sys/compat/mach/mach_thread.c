@@ -458,6 +458,8 @@ mach_thread_ctor(void *arg __unused, struct thread *td)
 	thread->ith_block_lock_data = NULL;
 }
 
+static eventhandler_tag mach_thread_dtor_tag;
+
 static void
 thread_sysinit(void *arg __unused)
 {
@@ -476,8 +478,22 @@ thread_sysinit(void *arg __unused)
 	EVENTHANDLER_REGISTER(thread_fini, mach_thread_fini, NULL, EVENTHANDLER_PRI_ANY);
 #endif
 	/* See mach_thread_dtor for why thread_dtor (nextbsd-kernel#269). */
-	EVENTHANDLER_REGISTER(thread_dtor, mach_thread_dtor, NULL, EVENTHANDLER_PRI_ANY);
+	mach_thread_dtor_tag = EVENTHANDLER_REGISTER(thread_dtor,
+	    mach_thread_dtor, NULL, EVENTHANDLER_PRI_ANY);
 }
 
 /* before SI_SUB_INTRINSIC and after SI_SUB_EVENTHANDLER */
 SYSINIT(mach_thread, SI_SUB_KLD, SI_ORDER_ANY, thread_sysinit, NULL);
+
+/*
+ * m5: unload of mach.ko. mach_module.c refuses the unload while any thread
+ * still has Mach state, so the zone holds no thread_shuttles here.
+ */
+static void
+thread_sysuninit(void *arg __unused)
+{
+
+	EVENTHANDLER_DEREGISTER(thread_dtor, mach_thread_dtor_tag);
+	uma_zdestroy(thread_shuttle_zone);
+}
+SYSUNINIT(mach_thread, SI_SUB_KLD, SI_ORDER_ANY, thread_sysuninit, NULL);

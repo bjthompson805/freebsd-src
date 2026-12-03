@@ -317,6 +317,16 @@ host_calendar_sysinit(void *arg __unused)
 /* After SI_SUB_EVENTHANDLER; same slot as mach_busystate.c. */
 SYSINIT(host_calendar, SI_SUB_KLD, SI_ORDER_ANY, host_calendar_sysinit, NULL);
 
+/* m5: compat/mach is a loadable module (mach.ko) and can be unloaded. */
+static void
+host_calendar_sysuninit(void *arg __unused)
+{
+
+	EVENTHANDLER_DEREGISTER(time_set, host_calendar_tag);
+}
+SYSUNINIT(host_calendar, SI_SUB_KLD, SI_ORDER_ANY, host_calendar_sysuninit,
+    NULL);
+
 int
 host_statistics(
 	host_t host_priv,

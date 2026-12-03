@@ -349,6 +349,52 @@ mach_mod_init(void)
 	return (0);
 }
 
+/*
+ * m5: whether any process or thread still has Mach state. mach.ko can only
+ * go once there is none: its zones and the hooks that tear that state down
+ * on exit go with it. darwin.ko depends on mach.ko, so Darwin processes are
+ * gone before this is asked.
+ */
+static bool
+mach_state_in_use(void)
+{
+	struct proc *p;
+	struct thread *td;
+	bool busy = false;
+
+	sx_slock(&allproc_lock);
+	FOREACH_PROC_IN_SYSTEM(p) {
+		PROC_LOCK(p);
+		if (mach_proc_task(p) != TASK_NULL)
+			busy = true;
+		FOREACH_THREAD_IN_PROC(p, td)
+			if (mach_td_thread(td) != THREAD_NULL)
+				busy = true;
+		if (busy)
+			printf("mach: pid %d (%s) still has Mach state\n",
+			    p->p_pid, p->p_comm);
+		PROC_UNLOCK(p);
+		if (busy)
+			break;
+	}
+	sx_sunlock(&allproc_lock);
+	return (busy);
+}
+
+static int
+mach_mod_uninit(void)
+{
+	int err;
+
+	if (mach_state_in_use())
+		return (EBUSY);
+	if ((err = kqueue_del_filteropts(EVFILT_MACHPORT)) != 0 &&
+	    err != EINVAL)
+		return (err);	/* a kqueue still uses the filter */
+	syscall_helper_unregister(osx_syscalls);
+	return (0);
+}
+
 static int
 mach_module_event_handler(module_t mod, int what, void *arg)
 {
@@ -362,7 +408,10 @@ mach_module_event_handler(module_t mod, int what, void *arg)
 		}
 		break;
 	case MOD_UNLOAD:
-		return (EBUSY);
+		if ((err = mach_mod_uninit()) != 0)
+			return (err);
+		printf("mach services unloaded\n");
+		return (0);
 	default:
 		return (EOPNOTSUPP);
 	}
@@ -377,6 +426,7 @@ static moduledata_t mach_moduledata = {
 };
 
 DECLARE_MODULE(mach, mach_moduledata, SI_SUB_KLD, SI_ORDER_ANY);
+MODULE_VERSION(mach, 1);
 
 
 

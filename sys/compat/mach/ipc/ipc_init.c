@@ -281,3 +281,21 @@ ipc_init(void)
 
 /* before SI_SUB_INTRINSIC and after SI_SUB_EVENTHANDLER */
 SYSINIT(ipc_space, SI_SUB_KLD, SI_ORDER_ANY, ipc_bootstrap_sysinit, NULL);
+
+/*
+ * m5: unload of mach.ko. No process or thread has Mach state by now
+ * (mach_module.c checks); the kernel's own ports (the host's) are still in
+ * the port zone, so uma reports it not empty and those pages are left.
+ */
+static void
+ipc_bootstrap_sysuninit(void *arg __unused)
+{
+
+	uma_zdestroy(ipc_object_zones[IOT_PORT_SET]);
+	uma_zdestroy(ipc_object_zones[IOT_PORT]);
+	uma_zdestroy(ipc_kmsg_zone);
+	uma_zdestroy(ipc_space_zone);
+	mtx_destroy(&ipc_port_timestamp_lock_data);
+	mtx_destroy(&ipc_port_multiple_lock_data);
+}
+SYSUNINIT(ipc_space, SI_SUB_KLD, SI_ORDER_ANY, ipc_bootstrap_sysuninit, NULL);
