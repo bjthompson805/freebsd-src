@@ -96,6 +96,7 @@ int	darwin_stat64_extended(struct thread *, void *);
 int	darwin_lstat64_extended(struct thread *, void *);
 int	darwin_fstat64_extended(struct thread *, void *);
 int	darwin_gettid(struct thread *, void *);
+int	darwin_pselect(struct thread *, void *);
 
 /* darwin_xattr.c */
 int	darwin_getxattr(struct thread *, void *);

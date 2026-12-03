@@ -600,6 +600,9 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(483, darwin_csrctl, 3, "csrctl");
 	darwin_sysent_set(427, darwin_fsgetpath, 4, "fsgetpath");
 	darwin_sysent_set(220, darwin_getattrlist, 5, "getattrlist");
+	darwin_sysent_set(228, darwin_getattrlist, 5, "fgetattrlist");
+	darwin_sysent_set(476, darwin_getattrlist, 6, "getattrlistat");
+	darwin_sysent_set(461, darwin_getattrlist, 5, "getattrlistbulk");
 	darwin_sysent_set(489, darwin_mremap_encrypted, 5, "mremap_encrypted");
 	darwin_sysent_set(344, darwin_getdirentries64, 4, "getdirentries64");
 	darwin_sysent_set(345, darwin_statfs64, 2, "statfs64");
@@ -620,6 +623,8 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(342, darwin_lstat64_extended, 4, "lstat64_extended");
 	darwin_sysent_set(343, darwin_fstat64_extended, 4, "fstat64_extended");
 	darwin_sysent_set(286, darwin_gettid, 2, "gettid");
+	darwin_sysent_set(394, darwin_pselect, 6, "pselect");
+	darwin_sysent_set(395, darwin_pselect, 6, "pselect_nocancel");
 	/* darwin_xattr.c */
 	darwin_sysent_set(234, darwin_getxattr, 6, "getxattr");
 	darwin_sysent_set(235, darwin_fgetxattr, 6, "fgetxattr");

@@ -180,7 +180,11 @@ static const struct darwin_optmap darwin_ip_opts[] = {
 	{ 0, 0 }
 };
 
-/* IPPROTO_IPV6 (RFC 3542 numbers; Darwin's RFC 2292 ones are refused) */
+/*
+ * IPPROTO_IPV6. Darwin's RFC 2292 options (19-25, its default IPV6_PKTINFO
+ * etc. without __APPLE_USE_RFC_3542) have FreeBSD's numbers, and both
+ * kernels implement them (xnu and FreeBSD ip6_output.c).
+ */
 static const struct darwin_optmap darwin_ip6_opts[] = {
 	{ IPV6_UNICAST_HOPS, IPV6_UNICAST_HOPS },
 	{ IPV6_MULTICAST_IF, IPV6_MULTICAST_IF },
@@ -206,6 +210,13 @@ static const struct darwin_optmap darwin_ip6_opts[] = {
 	{ 36, IPV6_TCLASS },		/* Darwin IPV6_TCLASS */
 	{ 57, IPV6_RTHDRDSTOPTS },	/* Darwin IPV6_RTHDRDSTOPTS */
 	{ 61, IPV6_RECVPKTINFO },	/* Darwin IPV6_RECVPKTINFO */
+	{ IPV6_2292PKTINFO, IPV6_2292PKTINFO },
+	{ IPV6_2292HOPLIMIT, IPV6_2292HOPLIMIT },
+	{ IPV6_2292NEXTHOP, IPV6_2292NEXTHOP },
+	{ IPV6_2292HOPOPTS, IPV6_2292HOPOPTS },
+	{ IPV6_2292DSTOPTS, IPV6_2292DSTOPTS },
+	{ IPV6_2292RTHDR, IPV6_2292RTHDR },
+	{ IPV6_2292PKTOPTIONS, IPV6_2292PKTOPTIONS },
 	{ 0, 0 }
 };
 

@@ -646,8 +646,12 @@ darwin_csrctl(struct thread *td __unused, void *args __unused)
 }
 
 /*
- * getattrlist(path, alist, buf, size, options): not supported yet. ENOTSUP is
- * what Libc's realpath() expects for that, and it falls back to lstat().
+ * getattrlist(path, alist, buf, size, options), and for now fgetattrlist,
+ * getattrlistat and getattrlistbulk: not supported yet. ENOTSUP is what
+ * Libc's callers handle: realpath() falls back to lstat(), fts (ls, rm,
+ * find) to readdir() when the first getattrlistbulk fails, df only warns.
+ * (xnu itself answers getattrlistbulk on every file system; implementing
+ * the attribute lists is pending.)
  */
 int
 darwin_getattrlist(struct thread *td __unused, void *args __unused)
@@ -1002,6 +1006,45 @@ darwin_select(struct thread *td, void *argp)
 	}
 	return (kern_select(td, (int)a[0], (fd_set *)a[1], (fd_set *)a[2],
 	    (fd_set *)a[3], tvp, 32));
+}
+
+/*
+ * pselect(nd, in, ou, ex, ts, mask), pselect_nocancel (394, 395). The
+ * timespec has FreeBSD's arm64 layout; xnu's timespec_is_valid() bounds are
+ * EINVAL (tv_sec 0..INT32_MAX, tv_nsec 0..NSEC_PER_SEC inclusive). The mask
+ * is Darwin's 32-bit sigset_t (signals 1-31 share numbers); kern_pselect
+ * leaves SIGKILL/SIGSTOP unmasked, as xnu's sigcantmask.
+ */
+int
+darwin_pselect(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct timespec ts;
+	struct timeval tv, *tvp;
+	sigset_t set, *setp;
+	uint32_t dset;
+	int error;
+
+	tvp = NULL;
+	if (a[4] != 0) {
+		if ((error = copyin((void *)a[4], &ts, sizeof(ts))) != 0)
+			return (error);
+		if (ts.tv_sec < 0 || ts.tv_sec > INT32_MAX || ts.tv_nsec < 0 ||
+		    ts.tv_nsec > 1000000000)
+			return (EINVAL);
+		TIMESPEC_TO_TIMEVAL(&tv, &ts);
+		tvp = &tv;
+	}
+	setp = NULL;
+	if (a[5] != 0) {
+		if ((error = copyin((void *)a[5], &dset, sizeof(dset))) != 0)
+			return (error);
+		SIGEMPTYSET(set);
+		set.__bits[0] = dset;
+		setp = &set;
+	}
+	return (kern_pselect(td, (int)a[0], (fd_set *)a[1], (fd_set *)a[2],
+	    (fd_set *)a[3], tvp, setp, 32));
 }
 
 /* ---- statfs64, fstatfs64, getfsstat64 (345-347) ---- */
