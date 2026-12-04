@@ -597,6 +597,15 @@ darwin_request_notification_trap(struct thread *td, void *argp)
 	return (darwin_mach_request_notification(td, &a[1]));
 }
 
+/* thread_get_special_reply_port (-50): a port name, or MACH_PORT_NULL. */
+static int
+darwin_special_reply_port_trap(struct thread *td, void *argp __unused)
+{
+
+	td->td_retval[0] = mach_darwin_special_reply_port();
+	return (0);
+}
+
 static int
 darwin_mach_slot(const char *mach)
 {
@@ -630,6 +639,8 @@ darwin_sysvec_init(void)
 	    "mach_continuous_time");
 	darwin_sysent_set(DARWIN_MACH_BASE + 89, darwin_mach_timebase_info, 1,
 	    "mach_timebase_info_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 50, darwin_special_reply_port_trap,
+	    0, "thread_get_special_reply_port");
 	darwin_sysent_set(372, darwin_thread_selfid, 0, "thread_selfid");
 
 	/* darwin_file.c: different flags, structures or semantics */

@@ -281,6 +281,8 @@ int	mach_spawn_port_actions(struct proc *p, const void *acts, int count,
 	    int proctype);
 /* mach_traps.c (mach.ko): target names the caller's own task */
 int	mach_darwin_task_is_self(mach_port_name_t target);
+/* mach_traps.c (mach.ko): thread_get_special_reply_port */
+mach_port_name_t	mach_darwin_special_reply_port(void);
 /* darwin_sysctl.c */
 int	darwin_sysctl(struct thread *, void *);
 int	darwin_sysctlbyname(struct thread *, void *);

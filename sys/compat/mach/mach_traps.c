@@ -891,6 +891,37 @@ mach_darwin_task_is_self(mach_port_name_t target)
 	return (mach_trap_target_is_self(target));
 }
 
+/*
+ * thread_get_special_reply_port (xnu trap -50), for darwin.ko. As xnu-7195
+ * osfmk/kern/ipc_tt.c: a new port in the caller's space with its receive
+ * right and one send right (IPC_PORT_INIT_MAKE_SEND_RIGHT), or
+ * MACH_PORT_NULL. libdispatch and libxpc use it as the reply port of
+ * synchronous requests.
+ *
+ * xnu also binds the port to the calling thread (ith_special_reply_port,
+ * replacing an earlier one) so a synchronous wait can push the waiter's
+ * priority to the server through a turnstile, and it limits how the port
+ * may be used. mach.ko has no turnstiles, so the port here is an ordinary
+ * one, bound to nothing (my choice).
+ */
+mach_port_name_t	mach_darwin_special_reply_port(void);
+
+mach_port_name_t
+mach_darwin_special_reply_port(void)
+{
+	mach_port_options_t options;
+	mach_port_name_t name;
+
+	if (curproc->p_machdata == NULL && mach_task_init_lazy(curproc) != 0)
+		return (MACH_PORT_NAME_NULL);
+	bzero(&options, sizeof(options));
+	options.flags = MPO_INSERT_SEND_RIGHT;
+	if (mach_port_construct(current_task()->itk_space, &options, 0,
+	    &name) != KERN_SUCCESS)
+		return (MACH_PORT_NAME_NULL);
+	return (name);
+}
+
 int
 sys__kernelrpc_mach_port_mod_refs_trap(struct thread *td, struct _kernelrpc_mach_port_mod_refs_trap_args *uap)
 {
