@@ -17,7 +17,8 @@
  * Names not in the table are refused with ENOENT (logged with
  * compat.darwin.debug), not passed to FreeBSD's sysctl, whose answers have
  * FreeBSD's layouts; only this port's own mach.* and compat.darwin.* names
- * (no Darwin sysctl has those) go to FreeBSD's sysctlbyname.  xnu numbers OID_AUTO entries from 100 at boot; here
+ * (no Darwin sysctl has those), and drm-kmod's hw.dri.* for reading (the
+ * native libdrm's device table), go to FreeBSD's sysctlbyname.  xnu numbers OID_AUTO entries from 100 at boot; here
  * they are {top, DARWIN_SYSCTL_AUTO + table index}, which sysctlnametomib
  * ({0,3}) returns.
  */
@@ -627,6 +628,14 @@ darwin_sysctlbyname(struct thread *td, void *argp)
 		else if (strncmp(name, "mach.", 5) == 0 ||
 		    strncmp(name, "compat.darwin.", 14) == 0)
 			/* This port's own (mach.ko, darwin.ko); no Darwin names. */
+			error = sys___sysctlbyname(td, argp);
+		else if (strncmp(name, "hw.dri.", 7) == 0 && a[4] == 0)
+			/*
+			 * drm-kmod's device table (hw.dri.<n>.busid, strings),
+			 * read by the Mach-O libdrm of the native libraries
+			 * as FreeBSD's libdrm reads it; read only.  xnu has no
+			 * hw.dri names.
+			 */
 			error = sys___sysctlbyname(td, argp);
 		else {
 			DARWIN_DPRINTF("pid %d: sysctlbyname %s not "
