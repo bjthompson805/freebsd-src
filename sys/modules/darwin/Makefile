@@ -6,6 +6,7 @@ SRCS=	darwin_commpage.c \
 	darwin_ioctl.c \
 	darwin_kevent.c \
 	darwin_proc.c \
+	darwin_procinfo.c \
 	darwin_psem.c \
 	darwin_psynch.c \
 	darwin_psynch_glue.c \

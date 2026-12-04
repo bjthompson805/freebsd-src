@@ -197,11 +197,10 @@ darwin_proc_info(struct thread *td, void *argp)
 	vm_offset_t start, end;
 	int error;
 
-	if (callnum != D_PROC_INFO_CALL_PIDINFO || pid != p->p_pid) {
-		DARWIN_DPRINTF("pid %d: proc_info call %d pid %d flavor %d "
-		    "not supported\n", p->p_pid, callnum, pid, flavor);
-		return (ENOTSUP);
-	}
+	/* the caller's own path and regions here, the rest in darwin_procinfo.c */
+	if (callnum != D_PROC_INFO_CALL_PIDINFO || pid != p->p_pid ||
+	    (flavor != D_PROC_PIDREGIONPATH && flavor != D_PROC_PIDPATHINFO))
+		return (darwin_procinfo(td, argp));
 	switch (flavor) {
 	case D_PROC_PIDREGIONPATH:
 		if (ubufsize < (int)sizeof(*rp))
@@ -361,6 +360,78 @@ darwin_wait4(struct thread *td, void *argp)
 		error = copyout(&status, (void *)a[1], sizeof(status));
 	if (error == 0 && a[3] != 0)
 		error = darwin_rusage_out(&ru, (void *)a[3]);
+	return (error);
+}
+
+/*
+ * waitid(idtype, id, infop, options), waitid_nocancel, as xnu-7195's
+ * waitid_nocancel: Darwin's option bits (WNOHANG 1, WEXITED 4, WSTOPPED 8,
+ * WCONTINUED 0x10, WNOWAIT 0x20; none, or any other, is EINVAL), idtypes
+ * P_ALL 0, P_PID 1, P_PGID 2, a return of 0 (not the pid), and infop left
+ * alone when WNOHANG finds nothing. Darwin's siginfo_t matches FreeBSD's
+ * up to si_value; si_band and the padding are 0 for a child's state.
+ */
+struct darwin_siginfo {			/* FreeBSD's si_band is a macro */
+	int32_t		dsi_signo;
+	int32_t		dsi_errno;
+	int32_t		dsi_code;
+	int32_t		dsi_pid;
+	uint32_t	dsi_uid;
+	int32_t		dsi_status;
+	uint64_t	dsi_addr;
+	uint64_t	dsi_value;
+	int64_t		dsi_band;
+	uint64_t	dsi_pad[7];
+};
+CTASSERT(sizeof(struct darwin_siginfo) == 104);
+
+int
+darwin_waitid(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct darwin_siginfo ds;
+	siginfo_t si;
+	idtype_t idtype;
+	int dopts = (int)a[3], opts, status, error;
+
+	if (dopts == 0 || (dopts & ~(0x01 | 0x04 | 0x08 | 0x10 | 0x20)) != 0)
+		return (EINVAL);
+	switch ((int)a[0]) {
+	case 0:
+		idtype = P_ALL;
+		break;
+	case 1:
+		idtype = P_PID;
+		break;
+	case 2:
+		idtype = P_PGID;
+		break;
+	default:
+		return (EINVAL);
+	}
+	if (idtype != P_ALL && (int)a[1] < 0)
+		return (EINVAL);
+	opts = (dopts & 0x01 ? WNOHANG : 0) | (dopts & 0x04 ? WEXITED : 0) |
+	    (dopts & 0x08 ? WSTOPPED : 0) | (dopts & 0x10 ? WCONTINUED : 0) |
+	    (dopts & 0x20 ? WNOWAIT : 0);
+	memset(&si, 0, sizeof(si));
+	error = kern_wait6(td, idtype, (id_t)(int)a[1], &status, opts, NULL,
+	    &si);
+	if (error != 0)
+		return (error);
+	if (td->td_retval[0] != 0 && a[2] != 0) {
+		memset(&ds, 0, sizeof(ds));
+		ds.dsi_signo = si.si_signo;
+		ds.dsi_errno = si.si_errno;
+		ds.dsi_code = si.si_code;
+		ds.dsi_pid = si.si_pid;
+		ds.dsi_uid = si.si_uid;
+		ds.dsi_status = si.si_status;
+		ds.dsi_addr = (uintptr_t)si.si_addr;
+		ds.dsi_value = (uintptr_t)si.si_value.sival_ptr;
+		error = copyout(&ds, (void *)a[2], sizeof(ds));
+	}
+	td->td_retval[0] = 0;
 	return (error);
 }
 

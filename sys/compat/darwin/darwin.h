@@ -147,6 +147,10 @@ void	darwin_pdata_set_strings(struct proc *p, uint64_t addr, size_t len,
 	    int argc);
 int	darwin_pdata_strings(struct proc *p, uint64_t *addr, size_t *len,
 	    int *argc);
+uint32_t darwin_pdata_dirty(struct proc *p, uint32_t set, uint32_t clear);
+int	darwin_pdata_pcontrol(struct proc *p, int set, int value);
+/* darwin_procinfo.c: proc_info beyond the caller's own path and regions */
+int	darwin_procinfo(struct thread *, void *);
 int	darwin_bsdthread_register(struct thread *, void *);
 int	darwin_bsdthread_ctl(struct thread *, void *);
 int	darwin_sigaction(struct thread *, void *);
@@ -267,6 +271,7 @@ int	darwin_sigsuspend(struct thread *, void *);
 int	darwin_setitimer(struct thread *, void *);
 int	darwin_getitimer(struct thread *, void *);
 int	darwin_reboot(struct thread *, void *);
+int	darwin_waitid(struct thread *, void *);
 /* darwin_spawn.c */
 int	darwin_posix_spawn(struct thread *, void *);
 /* darwin_file.c: Darwin open flags, as darwin_open translates them */

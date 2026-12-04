@@ -57,6 +57,9 @@ struct darwin_pdata {
 	uint64_t	strings;
 	size_t		stringlen;
 	int		argc;
+	/* proc_info: memorystatus dirty bits (xnu's P_DIRTY_*), pcontrol */
+	uint32_t	dirty;
+	int		pcontrol;
 	/* threads with any of xnu's uthread flags below set */
 	LIST_HEAD(, darwin_tdata) tdata;
 };
@@ -180,6 +183,49 @@ darwin_pdata_strings(struct proc *p, uint64_t *addr, size_t *len, int *argc)
 	}
 	mtx_unlock(&darwin_pmtx);
 	return (error);
+}
+
+/*
+ * proc_info's per-process state (darwin_procinfo.c): the dirty bits and the
+ * process control value. A process with no entry has neither (0).
+ */
+uint32_t
+darwin_pdata_dirty(struct proc *p, uint32_t set, uint32_t clear)
+{
+	struct darwin_pdata *pd;
+	uint32_t v = 0;
+
+	if (set == 0 && clear == 0) {
+		mtx_lock(&darwin_pmtx);
+		if ((pd = darwin_pdata_find(p)) != NULL)
+			v = pd->dirty;
+		mtx_unlock(&darwin_pmtx);
+		return (v);
+	}
+	pd = darwin_pdata_get(p);
+	pd->dirty = (pd->dirty & ~clear) | set;
+	v = pd->dirty;
+	mtx_unlock(&darwin_pmtx);
+	return (v);
+}
+
+int
+darwin_pdata_pcontrol(struct proc *p, int set, int value)
+{
+	struct darwin_pdata *pd;
+	int v = 0;
+
+	if (!set) {
+		mtx_lock(&darwin_pmtx);
+		if ((pd = darwin_pdata_find(p)) != NULL)
+			v = pd->pcontrol;
+		mtx_unlock(&darwin_pmtx);
+		return (v);
+	}
+	pd = darwin_pdata_get(p);
+	pd->pcontrol = value;
+	mtx_unlock(&darwin_pmtx);
+	return (value);
 }
 
 /* exec: a new image registers again (sv_onexec_old calls this). */

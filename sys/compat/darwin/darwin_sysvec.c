@@ -742,6 +742,8 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(83, darwin_setitimer, 3, "setitimer");
 	darwin_sysent_set(86, darwin_getitimer, 2, "getitimer");
 	darwin_sysent_set(55, darwin_reboot, 2, "reboot");
+	darwin_sysent_set(173, darwin_waitid, 4, "waitid");
+	darwin_sysent_set(416, darwin_waitid, 4, "waitid_nocancel");
 	/* darwin_spawn.c */
 	darwin_sysent_set(244, darwin_posix_spawn, 5, "posix_spawn");
 	/* darwin_sysctl.c */
