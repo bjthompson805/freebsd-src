@@ -304,6 +304,39 @@ darwin_reboot(struct thread *td, void *argp)
 	return (EPERM);
 }
 
+/* SDK sys/ptrace.h */
+#define	D_PT_DENY_ATTACH	31
+
+/*
+ * ptrace(req, pid, addr, data). Only PT_DENY_ATTACH, as xnu mach_process.c:
+ * a traced caller exits with W_EXITCODE(ENOTSUP, 0); otherwise the process
+ * can no longer be attached (xnu P_LNOATTACH, here FreeBSD's P2_NOTRACE,
+ * what procctl PROC_TRACE_CTL_DISABLE sets; like P_LNOATTACH it outlives
+ * exec). The other requests (debuggers' part) are refused with ENOTSUP
+ * and logged, my choice: no Darwin debugger runs here.
+ */
+int
+darwin_ptrace(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct proc *p = td->td_proc;
+
+	if ((int)a[0] != D_PT_DENY_ATTACH) {
+		DARWIN_DPRINTF("pid %d (%s): ptrace(%d) not translated\n",
+		    p->p_pid, p->p_comm, (int)a[0]);
+		return (ENOTSUP);
+	}
+	PROC_LOCK(p);
+	if ((p->p_flag & P_TRACED) != 0) {
+		PROC_UNLOCK(p);
+		exit1(td, ENOTSUP, 0);
+		/* NOTREACHED */
+	}
+	p->p_flag2 |= P2_NOTRACE;
+	PROC_UNLOCK(p);
+	return (0);
+}
+
 /* ---- wait4, getrusage ---- */
 
 /* SDK sys/wait.h */

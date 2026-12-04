@@ -30,10 +30,15 @@
 #include <sys/malloc.h>
 #include <sys/proc.h>
 #include <sys/ptrace.h>
+#include <sys/resourcevar.h>
+#include <sys/signalvar.h>
 #include <sys/smp.h>
+#include <sys/sx.h>
 #include <sys/syslimits.h>
 #include <sys/sysproto.h>
 #include <sys/time.h>
+#include <sys/tty.h>
+#include <sys/ucred.h>
 #include <sys/vnode.h>
 
 #include <vm/vm.h>
@@ -570,6 +575,293 @@ out:
 	return (error);
 }
 
+/*
+ * struct kinfo_proc as an arm64 Darwin program sees it (SDK sys/sysctl.h,
+ * sys/proc.h struct extern_proc, sys/ucred.h _pcred/_ucred; xnu's
+ * user64_kinfo_proc). Offsets and sizes were printed by a program built
+ * against the SDK (scratch kpoff.c) and are asserted below. Pointers are 0.
+ */
+struct darwin_timeval64 {
+	int64_t		tv_sec;
+	int32_t		tv_usec;
+	int32_t		pad;
+};
+
+struct darwin_kinfo_proc {
+	/* struct extern_proc kp_proc */
+	struct darwin_timeval64	p_starttime;	/* union with p_forw/p_back */
+	uint64_t	p_vmspace;
+	uint64_t	p_sigacts;
+	int32_t		p_flag;
+	int8_t		p_stat;
+	int32_t		p_pid;
+	int32_t		p_oppid;
+	int32_t		p_dupfd;
+	uint64_t	user_stack;
+	uint64_t	exit_thread;
+	int32_t		p_debugger;
+	int32_t		sigwait;
+	uint32_t	p_estcpu;
+	int32_t		p_cpticks;
+	uint32_t	p_pctcpu;
+	uint64_t	p_wchan;
+	uint64_t	p_wmesg;
+	uint32_t	p_swtime;
+	uint32_t	p_slptime;
+	struct darwin_timeval64	p_realtimer[2];	/* itimerval */
+	struct darwin_timeval64	p_rtime;
+	uint64_t	p_uticks;
+	uint64_t	p_sticks;
+	uint64_t	p_iticks;
+	int32_t		p_traceflag;
+	uint64_t	p_tracep;
+	int32_t		p_siglist_deprecated;	/* p_siglist */
+	uint64_t	p_textvp;
+	int32_t		p_holdcnt;
+	uint32_t	p_sigmask;
+	uint32_t	p_sigignore;
+	uint32_t	p_sigcatch;
+	uint8_t		p_priority;
+	uint8_t		p_usrpri;
+	int8_t		p_nice;
+	char		p_comm[16 + 1];		/* MAXCOMLEN + 1 */
+	uint64_t	p_pgrp;
+	uint64_t	p_addr;
+	uint16_t	p_xstat;
+	uint16_t	p_acflag;
+	uint64_t	p_ru;
+	/* struct eproc kp_eproc */
+	uint64_t	e_paddr;
+	uint64_t	e_sess;
+	char		pc_lock[72];		/* struct _pcred e_pcred */
+	uint64_t	pc_ucred;
+	uint32_t	p_ruid;
+	uint32_t	p_svuid;
+	uint32_t	p_rgid;
+	uint32_t	p_svgid;
+	int32_t		p_refcnt;
+	int32_t		pc_pad;			/* end of _pcred (104) */
+	int32_t		cr_ref;			/* struct _ucred e_ucred */
+	uint32_t	cr_uid;
+	int16_t		cr_ngroups;
+	uint32_t	cr_groups[16];		/* NGROUPS */
+	int32_t		cr_pad;			/* e_vm is 8-aligned */
+	char		e_vm[64];		/* struct vmspace */
+	int32_t		e_ppid;
+	int32_t		e_pgid;
+	int16_t		e_jobc;
+	int32_t		e_tdev;
+	int32_t		e_tpgid;
+	uint64_t	e_tsess;
+	char		e_wmesg[7 + 1];		/* WMESGLEN + 1 */
+	int32_t		e_xsize;
+	int16_t		e_xrssize;
+	int16_t		e_xccount;
+	int16_t		e_xswrss;
+	int32_t		e_flag;
+	char		e_login[12];		/* COMAPT_MAXLOGNAME */
+	int32_t		e_spare[4];
+};
+_Static_assert(sizeof(struct darwin_kinfo_proc) == 648, "kinfo_proc");
+_Static_assert(offsetof(struct darwin_kinfo_proc, p_flag) == 32, "p_flag");
+_Static_assert(offsetof(struct darwin_kinfo_proc, p_stat) == 36, "p_stat");
+_Static_assert(offsetof(struct darwin_kinfo_proc, p_pid) == 40, "p_pid");
+_Static_assert(offsetof(struct darwin_kinfo_proc, p_debugger) == 72, "dbg");
+_Static_assert(offsetof(struct darwin_kinfo_proc, p_slptime) == 116, "slp");
+_Static_assert(offsetof(struct darwin_kinfo_proc, p_sigignore) == 232, "sig");
+_Static_assert(offsetof(struct darwin_kinfo_proc, p_comm) == 243, "p_comm");
+_Static_assert(offsetof(struct darwin_kinfo_proc, p_xstat) == 280, "xstat");
+_Static_assert(offsetof(struct darwin_kinfo_proc, e_paddr) == 296, "eproc");
+_Static_assert(offsetof(struct darwin_kinfo_proc, p_ruid) == 392, "ruid");
+_Static_assert(offsetof(struct darwin_kinfo_proc, cr_uid) == 420, "cr_uid");
+_Static_assert(offsetof(struct darwin_kinfo_proc, cr_groups) == 428, "grps");
+_Static_assert(offsetof(struct darwin_kinfo_proc, e_ppid) == 560, "e_ppid");
+_Static_assert(offsetof(struct darwin_kinfo_proc, e_tdev) == 572, "e_tdev");
+_Static_assert(offsetof(struct darwin_kinfo_proc, e_tsess) == 584, "tsess");
+_Static_assert(offsetof(struct darwin_kinfo_proc, e_flag) == 612, "e_flag");
+_Static_assert(offsetof(struct darwin_kinfo_proc, e_spare) == 628, "spare");
+
+#define	D_KERN_PROC		14
+#define	D_KERN_PROC_PID		1
+#define	D_KERN_PROCSLOP		(5 * sizeof(struct darwin_kinfo_proc))
+
+/* xnu bsd/sys/proc.h */
+#define	D_P_ADVLOCK	0x00000001
+#define	D_P_CONTROLT	0x00000002
+#define	D_P_LP64	0x00000004
+#define	D_P_PPWAIT	0x00000010
+#define	D_P_PROFIL	0x00000020
+#define	D_P_SUGID	0x00000100
+#define	D_P_SYSTEM	0x00000200
+#define	D_P_TRACED	0x00000800
+#define	D_P_WEXIT	0x00002000
+#define	D_P_EXEC	0x00004000
+#define	D_SIDL		1
+#define	D_SRUN		2
+#define	D_SSTOP		4
+#define	D_SZOMB		5
+#define	D_EPROC_CTTY	0x01
+#define	D_EPROC_SLEADER	0x02
+
+/*
+ * xnu kern_sysctl.c fill_user64_externproc + fill_user64_eproc, from
+ * FreeBSD's process (as fill_kinfo_proc reads it). Every process is 64-bit
+ * here: P_LP64 always. My choices where FreeBSD has no xnu counterpart:
+ * p_stat is SIDL/SZOMB/SSTOP from FreeBSD's state, else SRUN (xnu has no
+ * SSLEEP either); p_oppid is the original parent only while traced (xnu
+ * sets it at attach); p_realtimer, p_rtime, p_priority, p_xstat and e_jobc
+ * stay 0; the signal sets are signals 1-32. Called with proctree_lock
+ * shared and the process locked.
+ */
+static void
+darwin_fill_kinfo_proc(struct proc *p, struct darwin_kinfo_proc *kp)
+{
+	struct timeval boottime, start;
+	struct ucred *cr = p->p_ucred;
+	struct sigacts *ps;
+	struct session *sp;
+	struct tty *tp = NULL;
+	int i, n;
+
+	sx_assert(&proctree_lock, SA_LOCKED);
+	PROC_LOCK_ASSERT(p, MA_OWNED);
+	memset(kp, 0, sizeof(*kp));
+
+	start = p->p_stats->p_start;
+	getboottime(&boottime);
+	timevaladd(&start, &boottime);
+	kp->p_starttime.tv_sec = start.tv_sec;
+	kp->p_starttime.tv_usec = start.tv_usec;
+
+	kp->p_flag = D_P_LP64;
+	if (p->p_flag & P_ADVLOCK)
+		kp->p_flag |= D_P_ADVLOCK;
+	if (p->p_flag & P_CONTROLT)
+		kp->p_flag |= D_P_CONTROLT;
+	if (p->p_flag & P_PPWAIT)
+		kp->p_flag |= D_P_PPWAIT;
+	if (p->p_flag & P_PROFIL)
+		kp->p_flag |= D_P_PROFIL;
+	if (p->p_flag & P_SUGID)
+		kp->p_flag |= D_P_SUGID;
+	if (p->p_flag & P_SYSTEM)
+		kp->p_flag |= D_P_SYSTEM;
+	if (p->p_flag & P_TRACED)
+		kp->p_flag |= D_P_TRACED;
+	if (p->p_flag & P_WEXIT)
+		kp->p_flag |= D_P_WEXIT;
+	if (p->p_flag & P_EXEC)
+		kp->p_flag |= D_P_EXEC;
+
+	if (p->p_state == PRS_NEW)
+		kp->p_stat = D_SIDL;
+	else if (p->p_state == PRS_ZOMBIE)
+		kp->p_stat = D_SZOMB;
+	else if (P_SHOULDSTOP(p))
+		kp->p_stat = D_SSTOP;
+	else
+		kp->p_stat = D_SRUN;
+	kp->p_pid = p->p_pid;
+	if (p->p_flag & P_TRACED)
+		kp->p_oppid = p->p_oppid;
+
+	ps = p->p_sigacts;
+	mtx_lock(&ps->ps_mtx);
+	kp->p_sigignore = ps->ps_sigignore.__bits[0];
+	kp->p_sigcatch = ps->ps_sigcatch.__bits[0];
+	mtx_unlock(&ps->ps_mtx);
+	kp->p_nice = p->p_nice;
+	strlcpy(kp->p_comm, p->p_comm, sizeof(kp->p_comm));
+	kp->p_acflag = p->p_acflag;
+
+	/* eproc */
+	if (p->p_pgrp != NULL) {
+		kp->e_pgid = p->p_pgrp->pg_id;
+		sp = p->p_pgrp->pg_session;
+		if (sp != NULL) {
+			SESS_LOCK(sp);
+			if (sp->s_ttyvp != NULL)
+				kp->e_flag |= D_EPROC_CTTY;
+			if (SESS_LEADER(p))
+				kp->e_flag |= D_EPROC_SLEADER;
+			tp = sp->s_ttyp;
+			SESS_UNLOCK(sp);
+		}
+	}
+	if (p->p_pptr != NULL)
+		kp->e_ppid = p->p_pptr->p_pid;
+	if (cr != NULL) {
+		kp->p_ruid = cr->cr_ruid;
+		kp->p_svuid = cr->cr_svuid;
+		kp->p_rgid = cr->cr_rgid;
+		kp->p_svgid = cr->cr_svgid;
+		kp->cr_ref = (int32_t)MIN(cr->cr_ref, INT32_MAX);
+		kp->cr_uid = cr->cr_uid;
+		/* Darwin's groups[0] is the effective gid */
+		kp->cr_groups[0] = cr->cr_gid;
+		n = MIN(cr->cr_ngroups, (int)nitems(kp->cr_groups) - 1);
+		for (i = 0; i < n; i++)
+			kp->cr_groups[i + 1] = cr->cr_groups[i];
+		kp->cr_ngroups = n + 1;
+	}
+	if ((p->p_flag & P_CONTROLT) && tp != NULL) {
+		kp->e_tdev = (int32_t)tty_udev(tp);
+		kp->e_tpgid = tp->t_pgrp != NULL ? tp->t_pgrp->pg_id : 0;
+	} else
+		kp->e_tdev = -1;		/* NODEV */
+}
+
+/*
+ * kern.proc.pid {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid}, as xnu
+ * sysctl_prochandle: no buffer asks for the size (one record plus
+ * KERN_PROCSLOP); a buffer gets the record if it holds one, and ENOMEM if
+ * it is too short; a pid that doesn't exist gives 0 bytes and success.
+ * Zombies are included (xnu iterates the zombie list too). My choice: a
+ * process this one may not see (p_cansee) counts as not there.
+ */
+static int
+darwin_sysctl_proc_pid(struct thread *td, int pid, void *oldp,
+    void *oldlenp)
+{
+	struct darwin_kinfo_proc *kp;
+	struct proc *p;
+	size_t needed = 0, oldlen = 0;
+	int error;
+
+	if (oldp != NULL &&
+	    (error = copyin(oldlenp, &oldlen, sizeof(oldlen))) != 0)
+		return (error);
+	kp = malloc(sizeof(*kp), M_TEMP, M_WAITOK);
+	sx_slock(&proctree_lock);
+	if ((p = pfind_any(pid)) != NULL) {
+		if (p_cansee(td, p) == 0 && p->p_state != PRS_NEW) {
+			needed = sizeof(*kp);
+			darwin_fill_kinfo_proc(p, kp);
+		}
+		PROC_UNLOCK(p);
+	}
+	sx_sunlock(&proctree_lock);
+
+	error = 0;
+	if (oldp == NULL)
+		oldlen = needed + D_KERN_PROCSLOP;
+	else if (needed > oldlen) {
+		oldlen = 0;
+		error = ENOMEM;
+	} else {
+		oldlen = needed;
+		if (needed != 0)
+			error = copyout(kp, oldp, needed);
+	}
+	free(kp, M_TEMP);
+	if (error == 0 || error == ENOMEM) {
+		int e = copyout(&oldlen, oldlenp, sizeof(oldlen));
+		if (e != 0)
+			error = e;
+	}
+	return (error);
+}
+
 /* sysctl(name, namelen, old, oldlenp, new, newlen) */
 int
 darwin_sysctl(struct thread *td, void *argp)
@@ -592,6 +884,10 @@ darwin_sysctl(struct thread *td, void *argp)
 	    name[1] == D_KERN_PROCARGS2))
 		return (darwin_sysctl_procargs(td, name[2],
 		    name[1] == D_KERN_PROCARGS2, (void *)a[2], (void *)a[3]));
+	if (n == 4 && name[0] == D_CTL_KERN && name[1] == D_KERN_PROC &&
+	    name[2] == D_KERN_PROC_PID)
+		return (darwin_sysctl_proc_pid(td, name[3], (void *)a[2],
+		    (void *)a[3]));
 	/* Darwin CTL_NET (4), PF_ROUTE (17) */
 	if (n == 6 && name[0] == 4 && name[1] == 17 &&
 	    (i = darwin_sysctl_route(td, name, n, (void *)a[2],

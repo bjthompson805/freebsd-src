@@ -304,6 +304,7 @@ int	darwin_sigsuspend(struct thread *, void *);
 int	darwin_setitimer(struct thread *, void *);
 int	darwin_getitimer(struct thread *, void *);
 int	darwin_reboot(struct thread *, void *);
+int	darwin_ptrace(struct thread *, void *);
 int	darwin_waitid(struct thread *, void *);
 /* darwin_spawn.c */
 int	darwin_posix_spawn(struct thread *, void *);
