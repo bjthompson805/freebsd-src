@@ -302,7 +302,7 @@ int	mach_darwin_setaudit_addr(struct thread *, void *);
 int	mach_darwin_audit_session_self(struct thread *, void *);
 int	mach_darwin_audit_session_join(struct thread *, void *);
 int	mach_darwin_audit_session_port(struct thread *, void *);
-int	mach_audit_session_join_initial(struct proc *);
+int	mach_audit_session_join_login(struct proc *);
 /* ipc_pset.c (mach.ko): kevent_qos's data_out buffer for EVFILT_MACHPORT */
 int	mach_kevent_data_begin(uint64_t out, uint64_t size);
 uint64_t	mach_kevent_data_end(void);

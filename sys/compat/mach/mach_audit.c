@@ -28,8 +28,8 @@
  *    A_SETSFLAGS (one's own); A_GETCOND reports FreeBSD's audit trail.
  *
  * A Darwin process started from FreeBSD (in the default session) joins the
- * session launchd made when it execs (mach_audit_session_join_initial;
- * the user's choice).
+ * login session of its uid when it execs (mach_audit_session_join_login;
+ * the user's choice), as loginwindow's session on macOS.
  *
  * Differences (my choices): a session's life counts processes (fork and
  * exit hooks) and port senders, not credential references, so a session
@@ -125,19 +125,37 @@ struct au_sentry {
 	u_int			se_procnt;
 	ipc_port_t		se_port;
 	LIST_ENTRY(au_sentry)	se_link;
+	int			se_login;	/* on au_logins */
+	uid_t			se_login_uid;
+	LIST_ENTRY(au_sentry)	se_login_link;
 };
 
 #define	AU_HASH_SIZE	97		/* xnu's HASH_TABLE_SIZE */
 static LIST_HEAD(, au_sentry) au_buckets[AU_HASH_SIZE];
 
 /*
- * The session launchd made (AU_SESSION_FLAG_IS_INITIAL, bsm/audit_session.h),
- * the latest one; no reference of its own, cleared when it goes. Under
- * au_lock.
+ * Login sessions (mach_audit_session_join_login): one per uid, for the Darwin
+ * programs started from FreeBSD, as loginwindow's session on macOS. Each is
+ * on au_logins (se_login set) from its creation until it goes; no reference
+ * of their own. Under au_lock; au_login_lock serializes making one.
+ *
+ * Flags (bsm/audit_session.h): graphic access, tty, console access and an
+ * authenticated user -- a local graphical login (my choice of the set).
+ * Not AU_SESSION_FLAG_IS_INITIAL: securityd takes a session with that flag
+ * (its sessionIsRoot) for the system's, whose processes get the system
+ * preference domain and the system keychain.
  */
-#define	D_AU_SESSION_FLAG_IS_INITIAL	0x0001
-static struct au_sentry *au_initial;
+#define	D_AU_SESSION_FLAG_HAS_GRAPHIC_ACCESS	0x0010
+#define	D_AU_SESSION_FLAG_HAS_TTY		0x0020
+#define	D_AU_SESSION_FLAG_HAS_CONSOLE_ACCESS	0x2000
+#define	D_AU_SESSION_FLAG_HAS_AUTHENTICATED	0x4000
+#define	D_AU_LOGIN_FLAGS	(D_AU_SESSION_FLAG_HAS_GRAPHIC_ACCESS | \
+	D_AU_SESSION_FLAG_HAS_TTY | D_AU_SESSION_FLAG_HAS_CONSOLE_ACCESS | \
+	D_AU_SESSION_FLAG_HAS_AUTHENTICATED)
+static struct sx au_login_lock;
+static LIST_HEAD(, au_sentry) au_logins = LIST_HEAD_INITIALIZER(au_logins);
 
+struct au_sentry;
 static void	au_set_cred(struct proc *p, const struct au_sentry *se,
 		    const struct au_mask *mask);
 static struct rwlock au_lock;		/* the table */
@@ -216,8 +234,8 @@ au_unref(struct au_sentry *se)
 		return;
 	}
 	LIST_REMOVE(se, se_link);
-	if (au_initial == se)
-		au_initial = NULL;
+	if (se->se_login)
+		LIST_REMOVE(se, se_login_link);
 	port = se->se_port;
 	se->se_port = IP_NULL;
 	rw_wunlock(&au_lock);
@@ -364,8 +382,6 @@ au_session_new(const struct auditinfo_addr *new, au_asid_t old_asid)
 		found->se_auinfo.ai_auid = new->ai_auid;
 		found->se_auinfo.ai_termid = new->ai_termid;
 		found->se_auinfo.ai_flags = new->ai_flags;
-		if (new->ai_flags & D_AU_SESSION_FLAG_IS_INITIAL)
-			au_initial = found;
 		rw_wunlock(&au_lock);
 		free(se, M_MACH_AU_SESSION);
 		if (asid != old_asid)
@@ -379,28 +395,30 @@ au_session_new(const struct auditinfo_addr *new, au_asid_t old_asid)
 	se->se_refcnt = 2;	/* the caller's, the processes' */
 	se->se_procnt = 1;
 	LIST_INSERT_HEAD(&au_buckets[au_hash(asid)], se, se_link);
-	if (new->ai_flags & D_AU_SESSION_FLAG_IS_INITIAL)
-		au_initial = se;
 	rw_wunlock(&au_lock);
 	return (se);
 }
 
 /*
  * A process entering a Darwin image while still in the default session
- * (started from FreeBSD, outside launchd) joins the session launchd made,
- * if there is one (darwin.ko's exec, after the credentials are settled).
- * My choice, the user's call: xnu has no such case, every macOS process
- * descends from launchd's sessions; securityd can't look up the default
- * session for its clients (A_GETSINFO_ADDR on 0 is EINVAL, as xnu). The
+ * (started from FreeBSD, outside launchd) joins the login session of its
+ * real uid, made on first use (darwin.ko's exec, after the credentials are
+ * settled): as the session loginwindow makes on macOS, with its audit user
+ * the uid. The user's choice. xnu has no such case (every macOS process
+ * descends from launchd's sessions); securityd can't look up the default
+ * session (A_GETSINFO_ADDR on 0 is EINVAL, as xnu), and a process in
+ * launchd's initial session counts as a system one (system keychain). The
  * process keeps its own audit masks.
  */
-int	mach_audit_session_join_initial(struct proc *p);
+int	mach_audit_session_join_login(struct proc *p);
 
 int
-mach_audit_session_join_initial(struct proc *p)
+mach_audit_session_join_login(struct proc *p)
 {
+	struct auditinfo_addr aia;
 	struct au_sentry *se;
 	struct au_mask mask;
+	uid_t uid;
 
 	PROC_LOCK(p);
 	if (p->p_ucred->cr_audit.ai_asid != AU_DEFAUDITSID) {
@@ -408,15 +426,39 @@ mach_audit_session_join_initial(struct proc *p)
 		return (0);
 	}
 	mask = p->p_ucred->cr_audit.ai_mask;
+	uid = p->p_ucred->cr_ruid;
 	PROC_UNLOCK(p);
+
+	sx_xlock(&au_login_lock);
 	rw_rlock(&au_lock);
-	if ((se = au_initial) != NULL)
-		au_ref(se);
+	LIST_FOREACH(se, &au_logins, se_login_link) {
+		if (se->se_login_uid == uid) {
+			au_ref(se);
+			break;
+		}
+	}
 	rw_runlock(&au_lock);
-	if (se == NULL)
+	if (se != NULL) {
+		sx_xunlock(&au_login_lock);
+		au_set_cred(p, se, &mask);
+		au_inc_procount(se);
+		au_unref(se);
 		return (0);
+	}
+	memset(&aia, 0, sizeof(aia));
+	aia.ai_auid = uid;
+	aia.ai_asid = AU_ASSIGN_ASID;
+	aia.ai_termid.at_type = AU_IPv4;
+	aia.ai_flags = D_AU_LOGIN_FLAGS;
+	/* counts p in, a reference for us */
+	se = au_session_new(&aia, AU_DEFAUDITSID);
+	rw_wlock(&au_lock);
+	se->se_login = 1;
+	se->se_login_uid = uid;
+	LIST_INSERT_HEAD(&au_logins, se, se_login_link);
+	rw_wunlock(&au_lock);
+	sx_xunlock(&au_login_lock);
 	au_set_cred(p, se, &mask);
-	au_inc_procount(se);
 	au_unref(se);
 	return (0);
 }
@@ -1001,6 +1043,7 @@ au_sysinit(void *arg __unused)
 		LIST_INIT(&au_buckets[i]);
 	rw_init(&au_lock, "mach audit sessions");
 	sx_init(&au_port_lock, "mach audit session port");
+	sx_init(&au_login_lock, "mach audit login session");
 	au_fork_tag = EVENTHANDLER_REGISTER(process_fork, au_fork, NULL,
 	    EVENTHANDLER_PRI_ANY);
 	au_exit_tag = EVENTHANDLER_REGISTER(process_exit, au_exit, NULL,
@@ -1026,6 +1069,7 @@ au_sysuninit(void *arg __unused)
 			free(se, M_MACH_AU_SESSION);
 		}
 	}
+	sx_destroy(&au_login_lock);
 	sx_destroy(&au_port_lock);
 	rw_destroy(&au_lock);
 }
