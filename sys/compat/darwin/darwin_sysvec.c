@@ -212,37 +212,47 @@ darwin_set_syscall_retval(struct thread *td, int error)
  *	apple[0..], NULL	"executable_path=...", "stack_guard=...", ...
  */
 #define	DARWIN_NAPPLE	4
+/* "executable_path=" and a whole path (xnu passes it up to MAXPATHLEN) */
+#define	DARWIN_EXECPATH_SIZE	(sizeof("executable_path=") + MAXPATHLEN)
 
 static int
 darwin_copyout_strings(struct image_params *imgp, uintptr_t *stack_base)
 {
-	char apple[DARWIN_NAPPLE][96];
+	char small[DARWIN_NAPPLE - 1][96], *apple[DARWIN_NAPPLE];
 	uintptr_t applep[DARWIN_NAPPLE];
 	uint64_t rnd[4];
 	uintptr_t destp, ustringp, *vectp;
 	char *stringp;
 	size_t len;
-	int argc, envc, i, nvec;
+	int argc, envc, i, nvec, error = 0;
 
 	destp = PROC_PS_STRINGS(imgp->proc);
 	imgp->ps_strings = (void *)destp;
 
 	arc4rand(rnd, sizeof(rnd), 0);
-	snprintf(apple[0], sizeof(apple[0]), "executable_path=%s",
+	apple[0] = malloc(DARWIN_EXECPATH_SIZE, M_TEMP, M_WAITOK);
+	for (i = 1; i < DARWIN_NAPPLE; i++)
+		apple[i] = small[i - 1];
+	snprintf(apple[0], DARWIN_EXECPATH_SIZE, "executable_path=%s",
 	    imgp->execpath != NULL ? imgp->execpath : imgp->args->fname);
-	snprintf(apple[1], sizeof(apple[1]), "stack_guard=0x%jx",
+	snprintf(apple[1], sizeof(small[0]), "stack_guard=0x%jx",
 	    (uintmax_t)(rnd[0] & ~0xffUL));
-	snprintf(apple[2], sizeof(apple[2]), "malloc_entropy=0x%jx,0x%jx",
+	snprintf(apple[2], sizeof(small[0]), "malloc_entropy=0x%jx,0x%jx",
 	    (uintmax_t)rnd[1], (uintmax_t)rnd[2]);
-	snprintf(apple[3], sizeof(apple[3]), "ptr_munge=0x%jx",
+	snprintf(apple[3], sizeof(small[0]), "ptr_munge=0x%jx",
 	    (uintmax_t)rnd[3]);
 	for (i = 0; i < DARWIN_NAPPLE; i++) {
 		len = strlen(apple[i]) + 1;
 		destp -= len;
-		if (copyout(apple[i], (void *)destp, len) != 0)
-			return (EFAULT);
+		if (copyout(apple[i], (void *)destp, len) != 0) {
+			error = EFAULT;
+			break;
+		}
 		applep[i] = destp;
 	}
+	free(apple[0], M_TEMP);
+	if (error != 0)
+		return (error);
 
 	/* Argument and environment strings, as one block. */
 	destp -= ARG_MAX - imgp->args->stringspace;
