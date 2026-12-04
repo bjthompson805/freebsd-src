@@ -695,10 +695,12 @@ darwin_getentropy(struct thread *td, void *argp)
  * the process: val[5] the pid, val[7] the pid version, which mach.ko's
  * tokens always give as 0 (FreeBSD has no p_idversion).
  *
+ * CS_OPS_CDHASH is EBADEXEC, xnu's answer for a program without a code
+ * directory (ubc_cs_getcdhash), which codesigning reads as "unsigned".
+ *
  * My choices where xnu would act on the signature: CS_OPS_MARKKILL doesn't
  * SIGKILL (xnu kills a process that isn't CS_VALID; "unsigned" here is a
- * stand-in, not a broken signature); CS_OPS_CDHASH is EINVAL (no code
- * directory); CS_OPS_PIDOFFSET is 0.
+ * stand-in, not a broken signature); CS_OPS_PIDOFFSET is 0.
  */
 #define	D_CS_OPS_STATUS			0
 #define	D_CS_OPS_MARKINVALID		1
@@ -769,7 +771,8 @@ darwin_csops_internal(struct thread *td, pid_t pid, int ops, void *uaddr,
 		error = copyout(&off, uaddr, sizeof(off));
 		break;
 	case D_CS_OPS_CDHASH:
-		error = EINVAL;
+		/* xnu: wrong size EINVAL; no code directory EBADEXEC */
+		error = usize != 20 ? EINVAL : D_EBADEXEC;
 		break;
 	case D_CS_OPS_SET_STATUS:
 		if (usize < sizeof(flags))

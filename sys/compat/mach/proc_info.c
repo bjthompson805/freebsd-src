@@ -516,7 +516,9 @@ set_security_token(task_t task)
 
 	p = task->itk_p;
 
-	sec_token.val[0] = sec_token.val[1] = 0;
+	/* xnu's set_security_token: the effective uid and gid */
+	sec_token.val[0] = p->p_ucred->cr_uid;
+	sec_token.val[1] = p->p_ucred->cr_gid;
 	mach_audit_token_from_cred(p->p_ucred, p->p_pid, &audit_token);
 
 	task->audit_token = audit_token;

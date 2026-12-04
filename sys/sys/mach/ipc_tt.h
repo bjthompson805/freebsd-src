@@ -208,4 +208,27 @@ extern void ipc_thr_act_init(thread_act_t);
 
 extern void ipc_thr_act_terminate(thread_act_t);
 
+/*
+ * Task identity tokens (xnu-7195 osfmk/kern/task_ident.c; mach_task_ident.c):
+ * a send right that names a task (its process) without being its port.
+ */
+typedef struct task_id_token	*task_id_token_t;
+#define	TASK_ID_TOKEN_NULL	((task_id_token_t)0)
+
+/* xnu's task_special_ports.h task flavors */
+#ifndef TASK_FLAVOR_CONTROL
+#define	TASK_FLAVOR_CONTROL	0
+#define	TASK_FLAVOR_READ	1
+#define	TASK_FLAVOR_INSPECT	2
+#define	TASK_FLAVOR_NAME	3
+#endif
+
+extern kern_return_t task_create_identity_token(task_t task,
+	task_id_token_t *tokenp);
+extern kern_return_t task_identity_token_get_task_port(task_id_token_t token,
+	task_flavor_t flavor, ipc_port_t *portp);
+extern task_id_token_t convert_port_to_task_id_token(ipc_port_t port);
+extern ipc_port_t convert_task_id_token_to_port(task_id_token_t token);
+extern void task_id_token_release(task_id_token_t token);
+
 #endif	/* _KERN_IPC_TT_H_ */

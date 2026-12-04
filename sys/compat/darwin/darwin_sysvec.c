@@ -63,10 +63,16 @@ SYSCTL_STRING(_compat_darwin, OID_AUTO, emul_path, CTLFLAG_RWTUN,
 static struct sysent darwin_sysent[DARWIN_SYS_SIZE];
 static const char *darwin_syscallnames[DARWIN_SYS_SIZE];
 
-/* FreeBSD errno -> Darwin errno, where they differ (from both errno.h files). */
+/*
+ * FreeBSD errno -> Darwin errno, where they differ (from both errno.h files).
+ * DARWIN_ERRNO(e) carries a Darwin errno FreeBSD has no counterpart for
+ * (EBADEXEC) through unchanged.
+ */
 int
 darwin_errno(int error)
 {
+	if (error >= DARWIN_ERRNO(0))
+		return (error - DARWIN_ERRNO(0));
 	switch (error) {
 	case EIDRM:		return (90);
 	case ENOMSG:		return (91);
@@ -643,6 +649,8 @@ darwin_sysvec_init(void)
 	    0, "thread_get_special_reply_port");
 	darwin_sysent_set(DARWIN_MACH_BASE + 32, mach_darwin_msg_overwrite, 8,
 	    "mach_msg_overwrite_trap");
+	darwin_sysent_set(DARWIN_MACH_BASE + 46, mach_darwin_pid_for_task, 2,
+	    "pid_for_task");
 	darwin_sysent_set(372, darwin_thread_selfid, 0, "thread_selfid");
 
 	/* darwin_file.c: different flags, structures or semantics */

@@ -88,13 +88,14 @@ MALLOC_DEFINE(M_MACH_VM, "mach vm", "mach compatibility subsystem vm");
 
 /* semaphore_timedwait_trap and _signal_trap are in mach_semaphore.c. */
 
+/* pid_for_task: mach_task_ident.c */
+int	mach_pid_for_task(struct thread *td, mach_port_name_t t, int *pidp);
+
 int
 sys_pid_for_task(struct thread *td, struct pid_for_task_args *uap)
 {
 
-	MDPRINTF(("sys_mach_pid_for_task(0x%x, %p);\n",
-	    uap->t, uap->pid));
-	return (ENOSYS);
+	return (mach_pid_for_task(td, uap->t, uap->pid));
 }
 
 

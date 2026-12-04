@@ -52,7 +52,7 @@ typedef function_table_entry   *function_table_t;
 #endif /* AUTOTEST */
 
 #ifndef	task_MSG_COUNT
-#define	task_MSG_COUNT	42
+#define	task_MSG_COUNT	59
 #endif	/* task_MSG_COUNT */
 
 #include <mach/std_types.h>
@@ -557,6 +557,31 @@ kern_return_t _kernelrpc_task_swap_mach_voucher
 	ipc_voucher_t *old_voucher
 );
 
+/* Routine task_create_identity_token */
+#ifdef	mig_external
+mig_external
+#else
+extern
+#endif	/* mig_external */
+kern_return_t _kernelrpc_task_create_identity_token
+(
+	task_t task,
+	task_id_token_t *token
+);
+
+/* Routine task_identity_token_get_task_port */
+#ifdef	mig_external
+mig_external
+#else
+extern
+#endif	/* mig_external */
+kern_return_t _kernelrpc_task_identity_token_get_task_port
+(
+	task_id_token_t token,
+	task_flavor_t flavor,
+	mach_port_t *task_port
+);
+
 __END_DECLS
 
 /********************** Caution **************************/
@@ -1047,6 +1072,28 @@ __END_DECLS
 #ifdef  __MigPackStructs
 #pragma pack(pop)
 #endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+	} __Request__task_create_identity_token_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		NDR_record_t NDR;
+		task_flavor_t flavor;
+	} __Request__task_identity_token_get_task_port_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
 #endif /* !__Request__task_subsystem__defined */
 
 /* union of all requests */
@@ -1090,6 +1137,8 @@ union __RequestUnion___kernelrpc_task_subsystem {
 	__Request__task_get_mach_voucher_t Request__kernelrpc_task_get_mach_voucher;
 	__Request__task_set_mach_voucher_t Request__kernelrpc_task_set_mach_voucher;
 	__Request__task_swap_mach_voucher_t Request__kernelrpc_task_swap_mach_voucher;
+	__Request__task_create_identity_token_t Request__kernelrpc_task_create_identity_token;
+	__Request__task_identity_token_get_task_port_t Request__kernelrpc_task_identity_token_get_task_port;
 };
 #endif /* !__RequestUnion___kernelrpc_task_subsystem__defined */
 /* typedefs for all replies */
@@ -1583,6 +1632,34 @@ union __RequestUnion___kernelrpc_task_subsystem {
 #ifdef  __MigPackStructs
 #pragma pack(pop)
 #endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		/* start of the kernel processed data */
+		mach_msg_body_t msgh_body;
+		mach_msg_port_descriptor_t token;
+		/* end of the kernel processed data */
+	} __Reply__task_create_identity_token_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		/* start of the kernel processed data */
+		mach_msg_body_t msgh_body;
+		mach_msg_port_descriptor_t task_port;
+		/* end of the kernel processed data */
+	} __Reply__task_identity_token_get_task_port_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
 #endif /* !__Reply__task_subsystem__defined */
 
 /* union of all replies */
@@ -1626,6 +1703,8 @@ union __ReplyUnion___kernelrpc_task_subsystem {
 	__Reply__task_get_mach_voucher_t Reply__kernelrpc_task_get_mach_voucher;
 	__Reply__task_set_mach_voucher_t Reply__kernelrpc_task_set_mach_voucher;
 	__Reply__task_swap_mach_voucher_t Reply__kernelrpc_task_swap_mach_voucher;
+	__Reply__task_create_identity_token_t Reply__kernelrpc_task_create_identity_token;
+	__Reply__task_identity_token_get_task_port_t Reply__kernelrpc_task_identity_token_get_task_port;
 };
 #endif /* !__RequestUnion___kernelrpc_task_subsystem__defined */
 
@@ -1666,7 +1745,9 @@ union __ReplyUnion___kernelrpc_task_subsystem {
     { "task_purgable_info", 3438 },\
     { "task_get_mach_voucher", 3439 },\
     { "task_set_mach_voucher", 3440 },\
-    { "task_swap_mach_voucher", 3441 }
+    { "task_swap_mach_voucher", 3441 },\
+    { "task_create_identity_token", 3457 },\
+    { "task_identity_token_get_task_port", 3458 }
 #endif
 
 #ifdef __AfterMigUserHeader

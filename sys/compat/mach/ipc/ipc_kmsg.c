@@ -865,7 +865,15 @@ ipc_kmsg_get(
 	task = current_task();
 	trailer->msgh_trailer_type = MACH_MSG_TRAILER_FORMAT_0;
 	trailer->msgh_trailer_size = MACH_MSG_TRAILER_MINIMUM_SIZE;
-	trailer->msgh_sender = task->sec_token;
+	/*
+	 * The security token is xnu's {euid, egid} (set_security_token),
+	 * taken live from the sending thread's credential like the audit
+	 * token below. task->sec_token used to be {0, 0} for every task, so
+	 * every sender looked like root to msgh_sender checks.
+	 */
+	(void)task;
+	trailer->msgh_sender.val[0] = curthread->td_ucred->cr_uid;
+	trailer->msgh_sender.val[1] = curthread->td_ucred->cr_gid;
 	/*
 	 * nextbsd#268: the audit token is the sender's identity at the time of
 	 * the send, not the task's creation-time snapshot (task->audit_token),

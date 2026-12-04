@@ -624,6 +624,28 @@ extern "C" {
 #ifdef  __MigPackStructs
 #pragma pack(pop)
 #endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+	} __Request__task_create_identity_token_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		NDR_record_t NDR;
+		task_flavor_t flavor;
+	} __Request__task_identity_token_get_task_port_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
 #endif /* !__Request__task_subsystem__defined */
 
 /* typedefs for all replies */
@@ -1117,6 +1139,34 @@ extern "C" {
 #ifdef  __MigPackStructs
 #pragma pack(pop)
 #endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		/* start of the kernel processed data */
+		mach_msg_body_t msgh_body;
+		mach_msg_port_descriptor_t token;
+		/* end of the kernel processed data */
+	} __Reply__task_create_identity_token_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		/* start of the kernel processed data */
+		mach_msg_body_t msgh_body;
+		mach_msg_port_descriptor_t task_port;
+		/* end of the kernel processed data */
+	} __Reply__task_identity_token_get_task_port_t __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
 #endif /* !__Reply__task_subsystem__defined */
 
 
@@ -1161,6 +1211,8 @@ union __ReplyUnion__task_subsystem {
 	__Reply__task_get_mach_voucher_t Reply_task_get_mach_voucher;
 	__Reply__task_set_mach_voucher_t Reply_task_set_mach_voucher;
 	__Reply__task_swap_mach_voucher_t Reply_task_swap_mach_voucher;
+	__Reply__task_create_identity_token_t Reply_task_create_identity_token;
+	__Reply__task_identity_token_get_task_port_t Reply_task_identity_token_get_task_port;
 };
 #endif /* __ReplyUnion__task_subsystem__defined */
 /* Forward Declarations */
@@ -1272,6 +1324,12 @@ mig_internal novalue _Xtask_set_mach_voucher
 	(mach_msg_header_t *InHeadP, mach_msg_header_t *OutHeadP);
 
 mig_internal novalue _Xtask_swap_mach_voucher
+	(mach_msg_header_t *InHeadP, mach_msg_header_t *OutHeadP);
+
+mig_internal novalue _Xtask_create_identity_token
+	(mach_msg_header_t *InHeadP, mach_msg_header_t *OutHeadP);
+
+mig_internal novalue _Xtask_identity_token_get_task_port
 	(mach_msg_header_t *InHeadP, mach_msg_header_t *OutHeadP);
 
 
@@ -5891,6 +5949,289 @@ mig_internal novalue _Xtask_swap_mach_voucher
 	__AfterRcvRpc(3441, "task_swap_mach_voucher")
 }
 
+#if ( __MigTypeCheck )
+#if __MIG_check__Request__task_subsystem__
+#if !defined(__MIG_check__Request__task_create_identity_token_t__defined)
+#define __MIG_check__Request__task_create_identity_token_t__defined
+
+mig_internal kern_return_t __MIG_check__Request__task_create_identity_token_t(__attribute__((__unused__)) __Request__task_create_identity_token_t *In0P)
+{
+
+	typedef __Request__task_create_identity_token_t __Request;
+#if	__MigTypeCheck
+	if ((In0P->Head.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+	    (In0P->Head.msgh_size != (mach_msg_size_t)sizeof(__Request)))
+		return MIG_BAD_ARGUMENTS;
+#endif	/* __MigTypeCheck */
+
+	return MACH_MSG_SUCCESS;
+}
+#endif /* !defined(__MIG_check__Request__task_create_identity_token_t__defined) */
+#endif /* __MIG_check__Request__task_subsystem__ */
+#endif /* ( __MigTypeCheck ) */
+
+
+/* Routine task_create_identity_token */
+#ifdef	mig_external
+mig_external
+#else
+extern
+#endif	/* mig_external */
+MIG_SERVER_ROUTINE
+kern_return_t task_create_identity_token
+(
+	task_t task,
+	task_id_token_t *token
+);
+
+/* Routine task_create_identity_token */
+mig_internal novalue _Xtask_create_identity_token
+	(mach_msg_header_t *InHeadP, mach_msg_header_t *OutHeadP)
+{
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		mach_msg_trailer_t trailer;
+	} Request __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+	typedef __Reply__task_create_identity_token_t Reply __attribute__((unused));
+	typedef __Request__task_create_identity_token_t __Request __attribute__((unused));
+
+	/*
+	 * typedef struct {
+	 * 	mach_msg_header_t Head;
+	 * 	NDR_record_t NDR;
+	 * 	kern_return_t RetCode;
+	 * } mig_reply_error_t;
+	 */
+
+	Request *In0P = (Request *) InHeadP;
+	Reply *OutP = (Reply *) OutHeadP;
+#ifdef	__MIG_check__Request__task_create_identity_token_t__defined
+	kern_return_t check_result;
+#endif	/* __MIG_check__Request__task_create_identity_token_t__defined */
+
+#if	__MigKernelSpecificCode
+#if	UseStaticTemplates
+	const static mach_msg_port_descriptor_t tokenTemplate = {
+		/* name = */		MACH_PORT_NULL,
+		/* pad1 = */		0,
+		/* pad2 = */		0,
+		/* disp = */		17,
+		/* type = */		MACH_MSG_PORT_DESCRIPTOR,
+	};
+#endif	/* UseStaticTemplates */
+
+#else
+#if	UseStaticTemplates
+	const static mach_msg_port_descriptor_t tokenTemplate = {
+		/* name = */		MACH_PORT_NULL,
+		/* pad1 = */		0,
+		/* pad2 = */		0,
+		/* disp = */		19,
+		/* type = */		MACH_MSG_PORT_DESCRIPTOR,
+	};
+#endif	/* UseStaticTemplates */
+
+#endif /* __MigKernelSpecificCode */
+	kern_return_t RetCode;
+	task_t task;
+	task_id_token_t token;
+
+	__DeclareRcvRpc(3457, "task_create_identity_token")
+	__BeforeRcvRpc(3457, "task_create_identity_token")
+
+#if	defined(__MIG_check__Request__task_create_identity_token_t__defined)
+	check_result = __MIG_check__Request__task_create_identity_token_t((__Request *)In0P);
+	if (check_result != MACH_MSG_SUCCESS)
+		{ MIG_RETURN_ERROR(OutP, check_result); }
+#endif	/* defined(__MIG_check__Request__task_create_identity_token_t__defined) */
+
+#if	UseStaticTemplates
+	OutP->token = tokenTemplate;
+#else	/* UseStaticTemplates */
+#if __MigKernelSpecificCode
+	OutP->token.disposition = 17;
+#else
+	OutP->token.disposition = 19;
+#endif /* __MigKernelSpecificCode */
+#if !(defined(KERNEL) && defined(__LP64__))
+	OutP->token.pad1 = 0;
+#endif
+	OutP->token.pad2 = 0;
+	OutP->token.type = MACH_MSG_PORT_DESCRIPTOR;
+#if defined(KERNEL)
+	OutP->token.pad_end = 0;
+#endif
+#endif	/* UseStaticTemplates */
+
+
+	task = convert_port_to_task(In0P->Head.msgh_request_port);
+
+	RetCode = task_create_identity_token(task, &token);
+	task_deallocate(task);
+	if (RetCode != KERN_SUCCESS) {
+		MIG_RETURN_ERROR(OutP, RetCode);
+	}
+#if	__MigKernelSpecificCode
+#endif /* __MigKernelSpecificCode */
+	OutP->token.name = (mach_port_t)convert_task_id_token_to_port(token);
+
+
+	OutP->Head.msgh_bits |= MACH_MSGH_BITS_COMPLEX;
+	OutP->Head.msgh_size = (mach_msg_size_t)(sizeof(Reply));
+	OutP->msgh_body.msgh_descriptor_count = 1;
+	__AfterRcvRpc(3457, "task_create_identity_token")
+}
+
+#if ( __MigTypeCheck )
+#if __MIG_check__Request__task_subsystem__
+#if !defined(__MIG_check__Request__task_identity_token_get_task_port_t__defined)
+#define __MIG_check__Request__task_identity_token_get_task_port_t__defined
+
+mig_internal kern_return_t __MIG_check__Request__task_identity_token_get_task_port_t(__attribute__((__unused__)) __Request__task_identity_token_get_task_port_t *In0P)
+{
+
+	typedef __Request__task_identity_token_get_task_port_t __Request;
+#if	__MigTypeCheck
+	if ((In0P->Head.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+	    (In0P->Head.msgh_size != (mach_msg_size_t)sizeof(__Request)))
+		return MIG_BAD_ARGUMENTS;
+#endif	/* __MigTypeCheck */
+
+	return MACH_MSG_SUCCESS;
+}
+#endif /* !defined(__MIG_check__Request__task_identity_token_get_task_port_t__defined) */
+#endif /* __MIG_check__Request__task_subsystem__ */
+#endif /* ( __MigTypeCheck ) */
+
+
+/* Routine task_identity_token_get_task_port */
+#ifdef	mig_external
+mig_external
+#else
+extern
+#endif	/* mig_external */
+MIG_SERVER_ROUTINE
+kern_return_t task_identity_token_get_task_port
+(
+	task_id_token_t token,
+	task_flavor_t flavor,
+	mach_port_t *task_port
+);
+
+/* Routine task_identity_token_get_task_port */
+mig_internal novalue _Xtask_identity_token_get_task_port
+	(mach_msg_header_t *InHeadP, mach_msg_header_t *OutHeadP)
+{
+
+#ifdef  __MigPackStructs
+#pragma pack(push, 4)
+#endif
+	typedef struct {
+		mach_msg_header_t Head;
+		NDR_record_t NDR;
+		task_flavor_t flavor;
+		mach_msg_trailer_t trailer;
+	} Request __attribute__((unused));
+#ifdef  __MigPackStructs
+#pragma pack(pop)
+#endif
+	typedef __Reply__task_identity_token_get_task_port_t Reply __attribute__((unused));
+	typedef __Request__task_identity_token_get_task_port_t __Request __attribute__((unused));
+
+	/*
+	 * typedef struct {
+	 * 	mach_msg_header_t Head;
+	 * 	NDR_record_t NDR;
+	 * 	kern_return_t RetCode;
+	 * } mig_reply_error_t;
+	 */
+
+	Request *In0P = (Request *) InHeadP;
+	Reply *OutP = (Reply *) OutHeadP;
+#ifdef	__MIG_check__Request__task_identity_token_get_task_port_t__defined
+	kern_return_t check_result;
+#endif	/* __MIG_check__Request__task_identity_token_get_task_port_t__defined */
+
+#if	__MigKernelSpecificCode
+#if	UseStaticTemplates
+	const static mach_msg_port_descriptor_t task_portTemplate = {
+		/* name = */		MACH_PORT_NULL,
+		/* pad1 = */		0,
+		/* pad2 = */		0,
+		/* disp = */		17,
+		/* type = */		MACH_MSG_PORT_DESCRIPTOR,
+	};
+#endif	/* UseStaticTemplates */
+
+#else
+#if	UseStaticTemplates
+	const static mach_msg_port_descriptor_t task_portTemplate = {
+		/* name = */		MACH_PORT_NULL,
+		/* pad1 = */		0,
+		/* pad2 = */		0,
+		/* disp = */		19,
+		/* type = */		MACH_MSG_PORT_DESCRIPTOR,
+	};
+#endif	/* UseStaticTemplates */
+
+#endif /* __MigKernelSpecificCode */
+	kern_return_t RetCode;
+	task_id_token_t token;
+	mach_port_t task_port;
+
+	__DeclareRcvRpc(3458, "task_identity_token_get_task_port")
+	__BeforeRcvRpc(3458, "task_identity_token_get_task_port")
+
+#if	defined(__MIG_check__Request__task_identity_token_get_task_port_t__defined)
+	check_result = __MIG_check__Request__task_identity_token_get_task_port_t((__Request *)In0P);
+	if (check_result != MACH_MSG_SUCCESS)
+		{ MIG_RETURN_ERROR(OutP, check_result); }
+#endif	/* defined(__MIG_check__Request__task_identity_token_get_task_port_t__defined) */
+
+#if	UseStaticTemplates
+	OutP->task_port = task_portTemplate;
+#else	/* UseStaticTemplates */
+#if __MigKernelSpecificCode
+	OutP->task_port.disposition = 17;
+#else
+	OutP->task_port.disposition = 19;
+#endif /* __MigKernelSpecificCode */
+#if !(defined(KERNEL) && defined(__LP64__))
+	OutP->task_port.pad1 = 0;
+#endif
+	OutP->task_port.pad2 = 0;
+	OutP->task_port.type = MACH_MSG_PORT_DESCRIPTOR;
+#if defined(KERNEL)
+	OutP->task_port.pad_end = 0;
+#endif
+#endif	/* UseStaticTemplates */
+
+
+	token = convert_port_to_task_id_token(In0P->Head.msgh_request_port);
+
+	RetCode = task_identity_token_get_task_port(token, In0P->flavor, &task_port);
+	task_id_token_release(token);
+	if (RetCode != KERN_SUCCESS) {
+		MIG_RETURN_ERROR(OutP, RetCode);
+	}
+#if	__MigKernelSpecificCode
+#endif /* __MigKernelSpecificCode */
+	OutP->task_port.name = task_port;
+
+
+	OutP->Head.msgh_bits |= MACH_MSGH_BITS_COMPLEX;
+	OutP->Head.msgh_size = (mach_msg_size_t)(sizeof(Reply));
+	OutP->msgh_body.msgh_descriptor_count = 1;
+	__AfterRcvRpc(3458, "task_identity_token_get_task_port")
+}
+
 
 #ifdef	mig_external
 mig_external
@@ -5918,11 +6259,11 @@ const struct task_subsystem {
 	unsigned int	maxsize;	/* Max msg size */
 	vm_address_t	reserved;	/* Reserved */
 	struct routine_descriptor	/* Array of routine descriptors */
-		routine[42];
+		routine[59];
 } task_subsystem = {
 	task_server_routine,
 	3400,
-	3442,
+	3459,
 	(mach_msg_size_t)sizeof(union __ReplyUnion__task_subsystem),
 	(vm_address_t)0,
 	{
@@ -6004,6 +6345,25 @@ const struct task_subsystem {
           (mig_stub_routine_t) _Xtask_set_mach_voucher, 2, 0, (routine_arg_descriptor_t)0, (mach_msg_size_t)sizeof(__Reply__task_set_mach_voucher_t)},
           { (mig_impl_routine_t) 0,
           (mig_stub_routine_t) _Xtask_swap_mach_voucher, 3, 0, (routine_arg_descriptor_t)0, (mach_msg_size_t)sizeof(__Reply__task_swap_mach_voucher_t)},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0},
+          { (mig_impl_routine_t) 0,
+          (mig_stub_routine_t) _Xtask_create_identity_token, 2, 0, (routine_arg_descriptor_t)0, (mach_msg_size_t)sizeof(__Reply__task_create_identity_token_t)},
+          { (mig_impl_routine_t) 0,
+          (mig_stub_routine_t) _Xtask_identity_token_get_task_port, 3, 0, (routine_arg_descriptor_t)0, (mach_msg_size_t)sizeof(__Reply__task_identity_token_get_task_port_t)},
 	}
 };
 
@@ -6028,7 +6388,7 @@ mig_external boolean_t task_server
 	OutHeadP->msgh_id = InHeadP->msgh_id + 100;
 	OutHeadP->msgh_reserved = 0;
 
-	if ((InHeadP->msgh_id > 3441) || (InHeadP->msgh_id < 3400) ||
+	if ((InHeadP->msgh_id > 3458) || (InHeadP->msgh_id < 3400) ||
 	    ((routine = task_subsystem.routine[InHeadP->msgh_id - 3400].stub_routine) == 0)) {
 		((mig_reply_error_t *)OutHeadP)->NDR = NDR_record;
 		((mig_reply_error_t *)OutHeadP)->RetCode = MIG_BAD_ID;
@@ -6045,7 +6405,7 @@ mig_external mig_routine_t task_server_routine
 
 	msgh_id = InHeadP->msgh_id - 3400;
 
-	if ((msgh_id > 41) || (msgh_id < 0))
+	if ((msgh_id > 58) || (msgh_id < 0))
 		return 0;
 
 	return task_subsystem.routine[msgh_id].stub_routine;

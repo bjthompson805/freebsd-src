@@ -519,6 +519,7 @@ ipc_kobject_destroy(
 }
 
 boolean_t	audit_session_notify(mach_msg_header_t *);	/* mach_audit.c */
+boolean_t	task_id_token_notify(mach_msg_header_t *);	/* mach_task_ident.c */
 
 boolean_t
 ipc_kobject_notify(
@@ -551,6 +552,9 @@ ipc_kobject_notify(
 
 		case IKOT_AU_SESSIONPORT:	/* mach_audit.c */
 		return audit_session_notify(request_header);
+
+		case IKOT_TASK_ID_TOKEN:	/* mach_task_ident.c */
+		return task_id_token_notify(request_header);
 
 		default:
                 return FALSE;

@@ -38,6 +38,9 @@ extern char darwin_emul_path[];
 int	darwin_sysvec_init(void);
 void	darwin_sysvec_fini(void);
 int	darwin_errno(int error);
+/* A Darwin errno with no FreeBSD counterpart, returned as is */
+#define	DARWIN_ERRNO(e)		(0x10000 + (e))
+#define	D_EBADEXEC		DARWIN_ERRNO(85)	/* bad executable */
 
 /* darwin_socket.c */
 int	darwin_socket(struct thread *, void *);
@@ -284,6 +287,8 @@ int	mach_spawn_port_actions(struct proc *p, const void *acts, int count,
 	    int proctype);
 /* mach_traps.c (mach.ko): target names the caller's own task */
 int	mach_darwin_task_is_self(mach_port_name_t target);
+/* mach_task_ident.c (mach.ko): pid_for_task */
+int	mach_darwin_pid_for_task(struct thread *, void *);
 /* mach_syscall_wire.c (mach.ko): mach_msg_overwrite_trap */
 int	mach_darwin_msg_overwrite(struct thread *, void *);
 /* mach_traps.c (mach.ko): thread_get_special_reply_port */

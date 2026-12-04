@@ -368,3 +368,52 @@ routine task_swap_mach_voucher(
 		task		: task_t;
 		new_voucher	: ipc_voucher_t;
 	inout	old_voucher	: ipc_voucher_t);
+
+/*
+ * 3442-3456: xnu-7195's routines between task_swap_mach_voucher and
+ * task_create_identity_token, not served here (MIG_BAD_ID), so that the
+ * two below keep xnu's numbers: task_generate_corpse (3442),
+ * task_map_corpse_info, task_register/unregister/get_dyld_image_infos,
+ * the dyld shared cache and state calls, task_map_corpse_info_64,
+ * task_inspect, the exc guard behavior pair, task_create_suid_cred
+ * (3454), mach_task_is_self (3455) and
+ * task_dyld_process_info_notify_register (3456), as osfmk/mach/task.defs.
+ */
+skip;	/* 3442 */
+skip;	/* 3443 */
+skip;	/* 3444 */
+skip;	/* 3445 */
+skip;	/* 3446 */
+skip;	/* 3447 */
+skip;	/* 3448 */
+skip;	/* 3449 */
+skip;	/* 3450 */
+skip;	/* 3451 */
+skip;	/* 3452 */
+skip;	/* 3453 */
+skip;	/* 3454 */
+skip;	/* 3455 */
+skip;	/* 3456 */
+
+/*
+ * Task identity tokens (mach_task_ident.c), as xnu-7195's mach_types.defs
+ * declares the type: a port, converted for the kernel server.
+ */
+type task_id_token_t = mach_port_t
+#if	KERNEL_SERVER
+		intran: task_id_token_t convert_port_to_task_id_token(mach_port_t)
+		outtran: mach_port_t convert_task_id_token_to_port(task_id_token_t)
+		destructor: task_id_token_release(task_id_token_t)
+#endif	/* KERNEL_SERVER */
+		;
+
+/* 3457 */
+routine task_create_identity_token(
+		task		: task_t;
+	out	token		: task_id_token_t);
+
+/* 3458 */
+routine task_identity_token_get_task_port(
+		token		: task_id_token_t;
+		flavor		: task_flavor_t;
+	out	task_port	: mach_port_t);

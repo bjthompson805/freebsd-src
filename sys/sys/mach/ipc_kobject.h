@@ -154,9 +154,10 @@ typedef natural_t ipc_kobject_type_t;
 #define IKOT_TASK_NAME		27	/* XNU's is 20, IKOT_ACT here (#308) */
 #define IKOT_TIMER		28	/* mk_timer (mach_mk_timer.c); xnu-7195's is 8, IKOT_PAGER here */
 #define IKOT_AU_SESSIONPORT	29	/* audit session (mach_audit.c); xnu-7195's is 33 */
+#define IKOT_TASK_ID_TOKEN	30	/* task identity token (mach_task_ident.c); xnu-7195's is 50 */
 					/* << new entries here	*/
-#define	IKOT_UNKNOWN		30	/* magic catchall	*/
-#define	IKOT_MAX_TYPE		31	/* # of IKOT_ types	*/
+#define	IKOT_UNKNOWN		31	/* magic catchall	*/
+#define	IKOT_MAX_TYPE		32	/* # of IKOT_ types	*/
  /* Please keep ipc/ipc_object.c:ikot_print_array up to date	*/
 
 #define is_ipc_kobject(ikot)	(ikot != IKOT_NONE)
