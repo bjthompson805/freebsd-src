@@ -522,7 +522,7 @@ ipc_mqueue_deliver(
 	ipc_thread_t receiver;
 	struct ipc_pset_member *m;
 	ipc_pset_t sigbuf[IPC_MQUEUE_SIGNAL_SETS], *sig;
-	int i, nsets, nsig;
+	int i, nsets, nsig, pnote;
 	TR_DECL("ipc_mqueue_deliver");
 
 	TR_IPC_MQEN("enter: port 0x%x kmsg 0x%x thd_ctxt %d", port, kmsg,
@@ -651,9 +651,12 @@ ipc_mqueue_deliver(
 		ips_reference(m->ipm_pset);
 		sig[nsig++] = m->ipm_pset;
 	}
-	ip_unlock(port);
-
+	/* EVFILT_MACHPORT on the port itself, as for the sets */
+	pnote = port->ip_nknotes > 0;
+	if (pnote)
+		ip_reference(port);
 	LAUNCHD_TRACE("deliver enqueued kmsg, no receiver, ip_msgcount=%d", port->ip_msgcount);
+	ip_unlock(port);
 
 	for (i = 0; i < nsig; i++) {
 		ipc_pset_signal(sig[i]);
@@ -661,6 +664,10 @@ ipc_mqueue_deliver(
 	}
 	if (sig != sigbuf)
 		free(sig, M_MACH_TMP);
+	if (pnote) {
+		ipc_port_note_signal(port);
+		ip_release(port);
+	}
 
 	TR_IPC_MQEX("exit: wakeup 0x%x", receiver);
 	return MACH_MSG_SUCCESS;
@@ -848,6 +855,27 @@ ipc_mqueue_post_on_thread(
 	thread->ith_state = mr;
 
 	current_task()->messages_received++;
+}
+
+/*
+ * For EVFILT_MACHPORT on a receive right (ipc_pset.c): with the port
+ * locked, take its first message for thread as ipc_mqueue_receive() does
+ * when one is already queued, or report MACH_RCV_TOO_LARGE in thread's
+ * ith_* state and leave it queued (MACH_RCV_LARGE). FALSE, with nothing
+ * done, when no message is queued.
+ */
+boolean_t
+ipc_mqueue_port_receive_now(
+	ipc_port_t		port,
+	mach_msg_option_t	option,
+	mach_msg_size_t		max_size,
+	thread_t		thread)
+{
+
+	if (ipc_kmsg_queue_first(&port->ip_messages.imq_messages) == IKM_NULL)
+		return (FALSE);
+	ipc_mqueue_post_on_thread(port, option, max_size, thread);
+	return (TRUE);
 }
 
 mach_msg_return_t

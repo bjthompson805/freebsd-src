@@ -22,8 +22,9 @@
  *    EV_RECEIPT on every change and only as many output slots, then the
  *    successful receipts are dropped.
  *
- * Not here: kevent_id and workloops, workqueue kevent flags (no kevent
- * workqueue threads are given out), the kevent_qos data buffer, qos and
+ * kevent_qos's data buffer takes EVFILT_MACHPORT's direct receives
+ * (darwin_kevent_qos()). Not here: kevent_id and workloops, workqueue
+ * kevent flags (no kevent workqueue threads are given out), qos and
  * xflags, guarded descriptors' guards (guarded_kqueue_np makes a plain
  * kqueue), and EV_VANISHED's report when a source goes away.
  */
@@ -58,6 +59,7 @@
 	D_NOTE_NSECONDS | D_NOTE_MACHTIME)
 #define	KEVENT_FLAG_IMMEDIATE	0x000001
 #define	KEVENT_FLAG_ERROR_EVENTS 0x000002
+#define	KEVENT_FLAG_STACK_DATA	0x000008
 #define	KEVENT_FLAG_USER_OK	(KEVENT_FLAG_IMMEDIATE | \
 	KEVENT_FLAG_ERROR_EVENTS)
 
@@ -480,15 +482,38 @@ darwin_kevent64(struct thread *td, void *argp)
 
 /*
  * kevent_qos(fd, changes, nchanges, events, nevents, data_out,
- * data_available, flags) (374): no timeout (waits unless IMMEDIATE); the
- * data buffer is for workqueue kevents, which aren't given out, so none of
- * it is used.
+ * data_available, flags) (374): no timeout (waits unless IMMEDIATE).
+ * data_out, of *data_available bytes, is where EVFILT_MACHPORT knotes that
+ * receive directly but name no buffer of their own put their messages,
+ * one after the other (mach.ko); what is left goes back in
+ * *data_available if any was used, as xnu's kevent_put_data_size. With
+ * KEVENT_FLAG_STACK_DATA (xnu fills it from the end; workqueue threads,
+ * which aren't given out) no buffer is offered (my choice): those knotes
+ * then report MACH_RCV_TOO_LARGE with the port's name, and the caller
+ * receives the message itself.
  */
 int
 darwin_kevent_qos(struct thread *td, void *argp)
 {
 	register_t *a = argp;
+	void *data_out = (void *)a[5];
+	uint64_t *data_avail = (void *)a[6];
+	u_int flags = (u_int)a[7];
+	uint64_t size = 0, resid;
+	int error, buf;
 
-	return (dk_kevent(td, (int)a[0], DK_KEVENT_QOS, (void *)a[1],
-	    (int)a[2], (void *)a[3], (int)a[4], (u_int)a[7], NULL));
+	if (data_out != NULL && data_avail != NULL &&
+	    (flags & KEVENT_FLAG_STACK_DATA) == 0) {
+		if ((error = copyin(data_avail, &size, sizeof(size))) != 0)
+			return (error);
+	}
+	buf = mach_kevent_data_begin((uint64_t)(uintptr_t)data_out, size) == 0;
+	error = dk_kevent(td, (int)a[0], DK_KEVENT_QOS, (void *)a[1],
+	    (int)a[2], (void *)a[3], (int)a[4], flags, NULL);
+	if (buf) {
+		resid = mach_kevent_data_end();
+		if (size != 0 && resid != size)
+			(void)copyout(&resid, data_avail, sizeof(resid));
+	}
+	return (error);
 }

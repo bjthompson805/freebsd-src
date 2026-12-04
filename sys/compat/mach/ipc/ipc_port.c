@@ -614,6 +614,9 @@ ipc_port_clear_receiver(
 
 	ipc_port_changed(port, MACH_RCV_PORT_DIED);
 
+	/* its EVFILT_MACHPORT knotes report EV_EOF, as xnu's knote_vanish */
+	ipc_port_note_vanish(port);
+
 	ipc_port_set_mscount(port, 0);
 	port->ip_seqno = 0;
 }
@@ -677,6 +680,7 @@ ipc_port_init(
 	ipc_mqueue_init(&port->ip_messages);
 	thread_pool_init(&port->ip_thread_pool);
 	ipc_thread_queue_init(&port->ip_blocked);
+	ipc_port_note_init(port);
 }
 
 /*

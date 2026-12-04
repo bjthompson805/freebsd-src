@@ -80,6 +80,14 @@ struct thread_shuttle {
 	 */
 	int		ith_suspend;
 	int		ith_parked;
+	/*
+	 * The data_out buffer of the kevent_qos call this thread is in
+	 * (darwin.ko; xnu's kec_data_out and kec_data_resid): EVFILT_MACHPORT
+	 * knotes that receive directly but name no buffer of their own take
+	 * their messages from it, in order (ipc_pset.c).
+	 */
+	mach_vm_address_t	ith_kev_data_out;
+	mach_vm_size_t		ith_kev_data_resid;
 
 
 #define	ith_wait_result		wait_result

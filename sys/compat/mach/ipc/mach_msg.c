@@ -802,6 +802,24 @@ mach_msg_receive_results(thread_t thread)
 #endif
 	trailer_size = REQUESTED_TRAILER_SIZE(option);
 	mach_msg_receive_importance(kmsg);
+	/*
+	 * The trailer the receiver asked for, as mach_msg_receive() fills it:
+	 * without this an EVFILT_MACHPORT direct receive (filt_machport)
+	 * handed back the trailer the message was sent with, minimum size,
+	 * and libdispatch's audit-trailer check (sender is the kernel)
+	 * crashed the process.
+	 */
+	if (option & MACH_RCV_TRAILER_MASK) {
+		mach_msg_max_trailer_t *trailer = (mach_msg_max_trailer_t *)
+		    ((vm_offset_t)kmsg->ikm_header +
+		    round_msg(kmsg->ikm_header->msgh_size));
+
+		trailer->msgh_seqno = seqno;
+		trailer->msgh_context =
+		    (kmsg->ikm_header->msgh_remote_port != IP_NULL) ?
+		    kmsg->ikm_header->msgh_remote_port->ip_context : 0;
+		trailer->msgh_trailer_size = trailer_size;
+	}
 	mr = ipc_kmsg_copyout(kmsg, space, map, MACH_MSG_BODY_NULL, option);
 
 	if (mr != MACH_MSG_SUCCESS) {

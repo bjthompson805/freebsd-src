@@ -283,6 +283,9 @@ int	mach_spawn_port_actions(struct proc *p, const void *acts, int count,
 int	mach_darwin_task_is_self(mach_port_name_t target);
 /* mach_traps.c (mach.ko): thread_get_special_reply_port */
 mach_port_name_t	mach_darwin_special_reply_port(void);
+/* ipc_pset.c (mach.ko): kevent_qos's data_out buffer for EVFILT_MACHPORT */
+int	mach_kevent_data_begin(uint64_t out, uint64_t size);
+uint64_t	mach_kevent_data_end(void);
 /* darwin_sysctl.c */
 int	darwin_sysctl(struct thread *, void *);
 int	darwin_sysctlbyname(struct thread *, void *);

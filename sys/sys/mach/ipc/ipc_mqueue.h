@@ -170,6 +170,13 @@ extern mach_msg_return_t ipc_mqueue_pset_receive(
 	mach_msg_timeout_t	timeout,
 	thread_t thread);
 
+/* Take a locked port's first message now (EVFILT_MACHPORT on a port) */
+extern boolean_t ipc_mqueue_port_receive_now(
+	ipc_port_t		port,
+	mach_msg_option_t	option,
+	mach_msg_size_t		max_size,
+	thread_t		thread);
+
 /* Second half of ipc_mqueue_receive */
 extern mach_msg_return_t ipc_mqueue_finish_receive(
 	ipc_kmsg_t		*kmsgp,

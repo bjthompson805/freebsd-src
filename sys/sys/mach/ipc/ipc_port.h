@@ -163,6 +163,8 @@
 
 #include <sys/lock.h>
 #include <sys/mutex.h>
+#include <sys/queue.h>
+#include <sys/event.h>
 #include <sys/mach/mach_types.h>
 #include <sys/mach/kern_return.h>
 #include <sys/mach/port.h>
@@ -271,6 +273,21 @@ struct ipc_port {
 	natural_t ip_impcount;
 	struct mach_task *ip_imp_task;
 	uint64_t ip_imp_taskid;
+
+	/*
+	 * EVFILT_MACHPORT knotes on this receive right (xnu's imq_klist),
+	 * ipc_pset.c. ip_note's lock is one of a fixed pool of sx locks
+	 * chosen by the port's address (ipc_port_note_lock()), so a port
+	 * needs no lock teardown when its memory goes back to the zone.
+	 * ip_nknotes counts the knotes, under the port lock. ip_note_queued
+	 * and ip_note_link put the port, with a reference, on the list of
+	 * ports whose knotes must look again because the receive right left
+	 * its space or died (ipc_port_note_vanish()), under that list's lock.
+	 */
+	struct knlist ip_note;
+	int ip_nknotes;
+	int ip_note_queued;
+	STAILQ_ENTRY(ipc_port) ip_note_link;
 };
 
 
@@ -464,6 +481,13 @@ extern void ipc_port_init(
 	ipc_port_t	port,
 	ipc_space_t	space,
 	mach_port_name_t	name);
+
+/* EVFILT_MACHPORT on a receive right (ipc_pset.c) */
+extern void ipc_port_note_init(ipc_port_t port);
+/* a message was queued: activate the port's knotes (port unlocked) */
+extern void ipc_port_note_signal(ipc_port_t port);
+/* the receive right leaves its space or dies (port locked) */
+extern void ipc_port_note_vanish(ipc_port_t port);
 
 /* Allocate a port */
 extern kern_return_t ipc_port_alloc(
