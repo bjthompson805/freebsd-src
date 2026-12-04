@@ -447,3 +447,38 @@ ipc_notify_dead_name(
 
 	ipc_mqueue_send_always(kmsg);
 }
+
+/*
+ *	Routine:	ipc_notify_send_possible
+ *	Purpose:
+ *		Send a send-possible notification (xnu-7195): the
+ *		dead-name layout with MACH_NOTIFY_SEND_POSSIBLE.
+ *	Conditions:
+ *		Nothing locked.
+ *		Consumes a ref/soright for port.
+ */
+
+void
+ipc_notify_send_possible(
+	ipc_port_t	port,
+	mach_port_name_t	name)
+{
+	ipc_kmsg_t kmsg;
+	mach_send_possible_notification_t *n;
+
+	kmsg = ikm_alloc(sizeof *n);
+	if (kmsg == IKM_NULL) {
+		printf("dropped send-possible (%p, 0x%x)\n", port, name);
+		ipc_port_release_sonce(port);
+		return;
+	}
+
+	ikm_init(kmsg, sizeof *n);
+	n = (mach_send_possible_notification_t *) kmsg->ikm_header;
+	memcpy(n, &ipc_notify_dead_name_template, sizeof(*n));
+	n->not_header.msgh_id = MACH_NOTIFY_SEND_POSSIBLE;
+	n->not_header.msgh_remote_port = (mach_port_t) port;
+	n->not_port = name;
+
+	ipc_mqueue_send_always(kmsg);
+}

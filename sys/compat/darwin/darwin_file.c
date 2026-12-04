@@ -850,41 +850,91 @@ darwin_gethostuuid(struct thread *td, void *argp)
  * most PSHMNAMLEN (31) characters (ENAMETOOLONG) and at least one (EINVAL).
  */
 #define	D_PSHMNAMLEN	31
+
+/*
+ * FreeBSD's name for a Darwin one: FreeBSD's names must start with '/',
+ * Darwin's needn't (notifyd's is "apple.shm.notification_center"), so a
+ * name without one gets one (my choice: Darwin's "x" and "/x" are then the
+ * same object). FreeBSD copies the name in from user space, so the new name
+ * goes in a page mapped for the call; *upathp is the name to pass, and
+ * *mapped that page (0 if the caller's own name is used), for
+ * darwin_shm_done().
+ */
 static int
-darwin_shm_name(const char *uname)
+darwin_shm_name(struct thread *td, const char *uname, const char **upathp,
+    vm_offset_t *mapped)
 {
-	char name[D_PSHMNAMLEN + 1];
+	char name[D_PSHMNAMLEN + 2];
+	struct mmap_req mr;
 	size_t len;
 	int error;
 
-	error = copyinstr(uname, name, sizeof(name), &len);
+	*upathp = uname;
+	*mapped = 0;
+	error = copyinstr(uname, name + 1, D_PSHMNAMLEN + 1, &len);
 	if (error != 0)
 		return (error);
-	return (len < 2 ? EINVAL : 0);
+	if (len < 2)
+		return (EINVAL);
+	if (name[1] == '/')
+		return (0);
+	name[0] = '/';
+	memset(&mr, 0, sizeof(mr));
+	mr.mr_len = PAGE_SIZE;
+	mr.mr_prot = PROT_READ | PROT_WRITE;
+	mr.mr_flags = MAP_ANON | MAP_PRIVATE;
+	mr.mr_fd = -1;
+	if ((error = kern_mmap(td, &mr)) != 0)
+		return (error);
+	*mapped = (vm_offset_t)td->td_retval[0];
+	if ((error = copyout(name, (void *)*mapped, len + 1)) != 0) {
+		(void)kern_munmap(td, *mapped, PAGE_SIZE);
+		*mapped = 0;
+		return (error);
+	}
+	*upathp = (const char *)*mapped;
+	return (0);
+}
+
+static void
+darwin_shm_done(struct thread *td, vm_offset_t mapped)
+{
+	register_t r;
+
+	if (mapped == 0)
+		return;
+	r = td->td_retval[0];
+	(void)kern_munmap(td, mapped, PAGE_SIZE);
+	td->td_retval[0] = r;
 }
 
 /*
  * shm_open(name, oflag, mode): FreeBSD's POSIX shared memory objects,
  * close-on-exec as xnu's. xnu ignores open flags other than the access
  * mode, O_CREAT, O_EXCL and O_TRUNC, so the rest are dropped here (FreeBSD
- * refuses them). My choices: FreeBSD's names must start with '/', so a
- * Darwin name without one gets EINVAL; and O_WRONLY opens O_RDWR, as
- * FreeBSD has no write-only object.
+ * refuses them). My choices: a name without a leading '/' gets one
+ * (darwin_shm_name()); O_WRONLY opens O_RDWR, as FreeBSD has no write-only
+ * object.
  */
 int
 darwin_shm_open(struct thread *td, void *argp)
 {
 	register_t *a = argp;
+	const char *upath;
+	vm_offset_t mapped;
 	int error, flags;
 
-	if ((error = darwin_shm_name((const char *)a[0])) != 0)
+	error = darwin_shm_name(td, (const char *)a[0], &upath, &mapped);
+	if (error != 0)
 		return (error);
 	flags = darwin_oflags((int)a[1]);
 	if ((flags & O_ACCMODE) == O_WRONLY)
 		flags = (flags & ~O_ACCMODE) | O_RDWR;
 	flags &= O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC;
-	return (kern_shm_open(td, (const char *)a[0], flags | O_CLOEXEC,
-	    (mode_t)a[2] & ALLPERMS, NULL));
+	error = kern_shm_open(td, upath, flags | O_CLOEXEC,
+	    (mode_t)a[2] & ALLPERMS, NULL);
+	darwin_shm_done(td, mapped);
+	return (error);
 }
 
 /* shm_unlink(name) */
@@ -893,12 +943,16 @@ darwin_shm_unlink(struct thread *td, void *argp)
 {
 	register_t *a = argp;
 	struct shm_unlink_args ua;
+	vm_offset_t mapped;
 	int error;
 
-	if ((error = darwin_shm_name((const char *)a[0])) != 0)
+	error = darwin_shm_name(td, (const char *)a[0], &ua.path, &mapped);
+	if (error != 0)
 		return (error);
-	ua.path = (const char *)a[0];
-	return (sys_shm_unlink(td, &ua));
+	error = sys_shm_unlink(td, &ua);
+	td->td_retval[0] = 0;	/* not the page's address (kern_mmap) */
+	darwin_shm_done(td, mapped);
+	return (error);
 }
 
 /* csrctl(op, buffer, size): no System Integrity Protection to consult. */

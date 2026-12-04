@@ -221,6 +221,45 @@ sys_mach_msg_trap_guarded(struct thread *td, struct mach_msg_trap_args *uap)
 }
 
 /*
+ * xnu's mach_msg_overwrite_trap (-32), for darwin.ko, with Darwin's eight
+ * arguments: msg, option, send_size, rcv_size, rcv_name, timeout,
+ * priority, rcv_msg. As mach_msg_trap above, the priority (xnu's 7th
+ * argument, a QoS here unused) isn't a notify port; rcv_msg, when not
+ * NULL, is where the message is received, as xnu. securityd's MachServer
+ * receives with it.
+ */
+int	sys_mach_msg_overwrite_trap(struct thread *,
+	    struct mach_msg_overwrite_trap_args *);
+int	mach_darwin_msg_overwrite(struct thread *td, void *argp);
+
+int
+mach_darwin_msg_overwrite(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+	struct mach_msg_overwrite_trap_args uap;
+
+	if (td->td_proc->p_machdata == NULL)
+		mach_task_init_lazy(td->td_proc);
+	if (mach_td_thread(td) == NULL)
+		mach_thread_init_lazy(td);
+	if (td->td_proc->p_machdata == NULL || mach_td_thread(td) == NULL) {
+		td->td_retval[0] = 0x1000000d;	/* MACH_SEND_NO_BUFFER */
+		return (0);
+	}
+	memset(&uap, 0, sizeof(uap));
+	uap.msg = (mach_msg_header_t *)a[0];
+	uap.option = (mach_msg_option_t)a[1];
+	uap.send_size = (mach_msg_size_t)a[2];
+	uap.rcv_size = (mach_msg_size_t)a[3];
+	uap.rcv_name = (mach_port_name_t)a[4];
+	uap.timeout = (mach_msg_timeout_t)a[5];
+	uap.notify = 0;
+	uap.rcv_msg = (mach_msg_header_t *)a[7];
+	uap.scatter_list_size = 0;
+	return (sys_mach_msg_overwrite_trap(td, &uap));
+}
+
+/*
  * Port-management traps used by libxpc (xpc_connection_create_mach_service
  * paths) and any consumer that needs to allocate Mach ports beyond the
  * task/thread/host/reply trio. All three reach current_task()->itk_space,

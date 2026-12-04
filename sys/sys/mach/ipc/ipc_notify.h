@@ -105,4 +105,9 @@ extern void ipc_notify_dead_name(
 	ipc_port_t	port,
 	mach_port_name_t	name);
 
+/* Send a send-possible notification */
+extern void ipc_notify_send_possible(
+	ipc_port_t	port,
+	mach_port_name_t	name);
+
 #endif	/* _IPC_IPC_NOTIFY_H_ */

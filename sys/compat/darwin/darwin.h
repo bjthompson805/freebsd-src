@@ -284,6 +284,8 @@ int	mach_spawn_port_actions(struct proc *p, const void *acts, int count,
 	    int proctype);
 /* mach_traps.c (mach.ko): target names the caller's own task */
 int	mach_darwin_task_is_self(mach_port_name_t target);
+/* mach_syscall_wire.c (mach.ko): mach_msg_overwrite_trap */
+int	mach_darwin_msg_overwrite(struct thread *, void *);
 /* mach_traps.c (mach.ko): thread_get_special_reply_port */
 mach_port_name_t	mach_darwin_special_reply_port(void);
 /* mach_audit.c (mach.ko): audit sessions, as xnu */

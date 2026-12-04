@@ -263,10 +263,13 @@ ipc_port_dnrequest(
 	ipc_port_t			port,
 	mach_port_name_t			name,
 	ipc_port_t			soright,
+	boolean_t			send_possible,
+	boolean_t			immediate,
 	ipc_port_request_index_t	*indexp)
 {
 	ipc_port_request_t ipr, table;
 	ipc_port_request_index_t index;
+	uintptr_t mask = 0;
 
 	assert(ip_active(port));
 	assert(name != MACH_PORT_NAME_NULL);
@@ -285,10 +288,120 @@ ipc_port_dnrequest(
 
 	table->ipr_next = ipr->ipr_next;
 	ipr->ipr_name = name;
-	ipr->ipr_soright = soright;
+	/* xnu-7195 ipc_port_request_alloc: a send-possible request too */
+	if (send_possible) {
+		mask |= IPR_SOR_SPREQ_MASK;
+		if (immediate) {
+			mask |= IPR_SOR_SPARM_MASK;
+			port->ip_sprequests = 1;
+		}
+	}
+	ipr->ipr_soright = IPR_SOR_MAKE(soright, mask);
 
 	*indexp = index;
 	return KERN_SUCCESS;
+}
+
+/*
+ *	Routine:	ipc_port_sparm_name
+ *	Purpose:
+ *		xnu-7195 ipc_kmsg_copyin_header's MACH_SEND_NOTIFY step:
+ *		if name, a send right in space, has a send-possible request
+ *		and its port's queue is full, arm the request
+ *		(ipc_port_request_sparm); if the queue isn't full, TRUE:
+ *		the send must not block (MACH_SEND_ALWAYS), so an armed
+ *		request can't be missed.
+ *	Conditions:
+ *		Nothing locked.
+ */
+boolean_t
+ipc_port_sparm_name(
+	ipc_space_t		space,
+	mach_port_name_t	name)
+{
+	ipc_port_request_index_t index;
+	ipc_port_request_t ipr;
+	ipc_entry_t entry;
+	ipc_port_t port;
+	boolean_t always = FALSE;
+
+	is_read_lock(space);
+	if (!space->is_active ||
+	    (entry = ipc_entry_lookup(space, name)) == IE_NULL ||
+	    (entry->ie_bits & MACH_PORT_TYPE_SEND) == 0 ||
+	    entry->ie_request == 0) {
+		is_read_unlock(space);
+		return FALSE;
+	}
+	port = (ipc_port_t) entry->ie_object;
+	index = entry->ie_request;
+	ip_lock(port);
+	is_read_unlock(space);
+	if (ip_active(port) && port->ip_receiver != ipc_space_kernel) {
+		if (ip_full(port)) {
+			ipr = &port->ip_dnrequests[index];
+			if (ipr->ipr_name == name &&
+			    IPR_SOR_SPREQ(ipr->ipr_soright)) {
+				ipr->ipr_soright = IPR_SOR_MAKE(
+				    ipr->ipr_soright, IPR_SOR_SPARM_MASK);
+				port->ip_sprequests = 1;
+			}
+		} else
+			always = TRUE;
+	}
+	ip_unlock(port);
+	return always;
+}
+
+/*
+ *	Routine:	ipc_port_spnotify
+ *	Purpose:
+ *		Generate send-possible port notifications, as xnu-7195:
+ *		each armed request's send-once right is claimed (the slot
+ *		stays in use until its right is cancelled) and notified.
+ *	Conditions:
+ *		Nothing locked, reference held on port.
+ */
+void
+ipc_port_spnotify(
+	ipc_port_t	port)
+{
+	ipc_port_request_index_t index = 0;
+	ipc_table_elems_t size = 0;
+
+	if (port->ip_sprequests == 0)
+		return;
+	ip_lock(port);
+	if (port->ip_sprequests == 0) {
+		ip_unlock(port);
+		return;
+	}
+	port->ip_sprequests = 0;
+
+revalidate:
+	if (ip_active(port) && port->ip_dnrequests != IPR_NULL) {
+		ipc_port_request_t requests = port->ip_dnrequests;
+
+		/* the table may grow each time the port is unlocked */
+		if (size == 0)
+			size = requests->ipr_size->its_size;
+		while (++index < size) {
+			ipc_port_request_t ipr = &requests[index];
+			mach_port_name_t name = ipr->ipr_name;
+			ipc_port_t soright = IPR_SOR_PORT(ipr->ipr_soright);
+			boolean_t armed = IPR_SOR_SPARMED(ipr->ipr_soright);
+
+			if (MACH_PORT_NAME_VALID(name) && armed &&
+			    IP_VALID(soright)) {
+				ipr->ipr_soright = IP_NULL;
+				ip_unlock(port);
+				ipc_notify_send_possible(soright, name);
+				ip_lock(port);
+				goto revalidate;
+			}
+		}
+	}
+	ip_unlock(port);
 }
 
 /*
@@ -432,7 +545,7 @@ ipc_port_dncancel(
 	assert(table != IPR_NULL);
 
 	ipr = &table[index];
-	dnrequest = ipr->ipr_soright;
+	dnrequest = IPR_SOR_PORT(ipr->ipr_soright);
 	assert(ipr->ipr_name == name);
 
 	/* return ipr to the free list inside the table */
@@ -787,8 +900,10 @@ ipc_port_dnnotify(
 		if (name == MACH_PORT_NAME_NULL)
 			continue;
 
-		soright = ipr->ipr_soright;
-		assert(soright != IP_NULL);
+		/* dead-name and send-possible requests both get one */
+		soright = IPR_SOR_PORT(ipr->ipr_soright);
+		if (!IP_VALID(soright))
+			continue;	/* claimed by ipc_port_spnotify */
 
 		ipc_notify_dead_name(soright, name);
 	}

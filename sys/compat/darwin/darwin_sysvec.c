@@ -641,6 +641,8 @@ darwin_sysvec_init(void)
 	    "mach_timebase_info_trap");
 	darwin_sysent_set(DARWIN_MACH_BASE + 50, darwin_special_reply_port_trap,
 	    0, "thread_get_special_reply_port");
+	darwin_sysent_set(DARWIN_MACH_BASE + 32, mach_darwin_msg_overwrite, 8,
+	    "mach_msg_overwrite_trap");
 	darwin_sysent_set(372, darwin_thread_selfid, 0, "thread_selfid");
 
 	/* darwin_file.c: different flags, structures or semantics */

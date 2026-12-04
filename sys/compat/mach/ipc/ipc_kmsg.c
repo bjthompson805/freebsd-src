@@ -2153,6 +2153,13 @@ ipc_kmsg_copyout_header(
 
 	assert(IP_VALID(dest));
 
+	/*
+	 * As xnu-7195: while the message still holds a reference on the
+	 * port it was received from, send the send-possible notifications
+	 * armed on it (a message left its queue).
+	 */
+	ipc_port_spnotify(dest);
+
     {
 	mach_msg_type_name_t dest_type = MACH_MSGH_BITS_REMOTE(mbits);
 	mach_msg_type_name_t reply_type = MACH_MSGH_BITS_LOCAL(mbits);
@@ -2253,7 +2260,8 @@ ipc_kmsg_copyout_header(
 				break;
 			}
 			kr = ipc_port_dnrequest(reply, reply_name,
-						notify_port, &request);
+						notify_port, FALSE, FALSE,
+						&request);
 			if (kr != KERN_SUCCESS) {
 				/*
 				 * ipc_port_dnrequest() leaves the port locked on

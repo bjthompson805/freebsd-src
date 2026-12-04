@@ -1279,8 +1279,26 @@ mach_port_request_notification(
 		if (!MACH_PORT_NAME_VALID(name))
 			return KERN_INVALID_ARGUMENT;
 
-		kr = ipc_right_dnrequest(space, name, sync != 0, notify,
-		    previousp);
+		kr = ipc_right_dnrequest(space, name, sync != 0, FALSE,
+		    notify, previousp);
+		if (kr != KERN_SUCCESS)
+			return kr;
+		break;
+
+	case MACH_NOTIFY_SEND_POSSIBLE:
+		/*
+		 * As xnu-7195: a send-possible request is also a dead-name
+		 * one, on the same table slot. With sync non-zero it is
+		 * armed at once (and fires at once if the queue has room);
+		 * otherwise a send with MACH_SEND_NOTIFY that finds the
+		 * queue full arms it (ipc_port_sparm_name). It fires when
+		 * a receiver takes a message off the port.
+		 */
+		if (!MACH_PORT_NAME_VALID(name))
+			return KERN_INVALID_ARGUMENT;
+
+		kr = ipc_right_dnrequest(space, name, sync != 0, TRUE,
+		    notify, previousp);
 		if (kr != KERN_SUCCESS)
 			return kr;
 		break;

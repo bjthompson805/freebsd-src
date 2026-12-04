@@ -302,6 +302,25 @@ mach_msg_send(
 		return MACH_SEND_INVALID_DEST;
 	}
 
+	/*
+	 * MACH_SEND_NOTIFY, as xnu-7195 ipc_kmsg_copyin_header: a send right
+	 * with a send-possible request whose queue is full arms it; one
+	 * whose queue has room sends MACH_SEND_ALWAYS, so the request can't
+	 * be missed. (CMU Mach's msg-accepted meaning, with a notify name,
+	 * isn't used: mach_msg_trap passes no notify name.)
+	 */
+	option &= ~MACH_SEND_ALWAYS;	/* kernel-internal */
+	if ((option & MACH_SEND_NOTIFY) != 0) {
+		mach_msg_type_name_t dt =
+		    MACH_MSGH_BITS_REMOTE(kmsg->ikm_header->msgh_bits);
+
+		if (dt != MACH_MSG_TYPE_MOVE_SEND_ONCE &&
+		    dt != MACH_MSG_TYPE_MAKE_SEND_ONCE &&
+		    ipc_port_sparm_name(space, (mach_port_name_t)(uintptr_t)
+		    kmsg->ikm_header->msgh_remote_port))
+			option |= MACH_SEND_ALWAYS;
+	}
+
 	mr = ipc_kmsg_copyin(kmsg, space, map, MACH_PORT_NAME_NULL);
 	if (mr != MACH_MSG_SUCCESS) {
 		ikm_free(kmsg);
@@ -309,7 +328,8 @@ mach_msg_send(
 	}
 
 	mr = ipc_mqueue_send(kmsg,
-	    option & (MACH_SEND_TIMEOUT | MACH_SEND_NOIMPORTANCE), timeout);
+	    option & (MACH_SEND_TIMEOUT | MACH_SEND_NOIMPORTANCE |
+	    MACH_SEND_ALWAYS), timeout);
 
 	if (mr != MACH_MSG_SUCCESS) {
 	    mr |= ipc_kmsg_copyout_pseudo(kmsg, space, map, MACH_MSG_BODY_NULL);

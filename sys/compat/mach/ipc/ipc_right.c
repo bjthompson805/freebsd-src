@@ -262,6 +262,7 @@ ipc_right_dnrequest(
 	ipc_space_t	space,
 	mach_port_name_t	name,
 	boolean_t	immediate,
+	boolean_t	send_possible,
 	ipc_port_t	notify,
 	ipc_port_t	*previousp)
 {
@@ -311,10 +312,29 @@ ipc_right_dnrequest(
 				 *	not to unlock and retry.
 				 */
 
+				/*
+				 * xnu-7195 ipc_right_request_alloc: an
+				 * immediate send-possible request fires now
+				 * on a send-once right, a kernel object or a
+				 * queue that isn't full.
+				 */
+				if (send_possible && immediate &&
+				    ((bits & MACH_PORT_TYPE_SEND_ONCE) ||
+				    port->ip_receiver == ipc_space_kernel ||
+				    !ip_full(port))) {
+					previous = ipc_right_dncancel_macro(
+						space, port, name, entry);
+					ip_unlock(port);
+					is_write_unlock(space);
+					ipc_notify_send_possible(notify, name);
+					break;
+				}
+
 				previous = ipc_right_dncancel_macro(space,
 							port, name, entry);
 
 				kr = ipc_port_dnrequest(port, name, notify,
+							send_possible, immediate,
 							&request);
 				if (kr != KERN_SUCCESS) {
 					assert(previous == IP_NULL);
@@ -342,8 +362,9 @@ ipc_right_dnrequest(
 			assert(bits & MACH_PORT_TYPE_DEAD_NAME);
 		}
 
+		/* send-possible requests are immediate for a dead name (xnu) */
 		if ((bits & MACH_PORT_TYPE_DEAD_NAME) &&
-		    immediate && (notify != IP_NULL)) {
+		    (immediate || send_possible) && (notify != IP_NULL)) {
 			mach_port_urefs_t urefs = IE_BITS_UREFS(bits);
 
 			assert(IE_BITS_TYPE(bits) == MACH_PORT_TYPE_DEAD_NAME);

@@ -352,6 +352,22 @@ typedef struct ipc_port_request {
 #define	IPR_NULL		((ipc_port_request_t) 0)
 
 /*
+ * Send-possible requests share the dead-name request table, as xnu-7195
+ * osfmk/ipc/ipc_port.h: two low bits of the send-once right say that the
+ * request is also a send-possible one, and that it is armed.
+ */
+#define	IPR_SOR_SPARM_MASK	1		/* send-possible armed */
+#define	IPR_SOR_SPREQ_MASK	2		/* send-possible requested */
+#define	IPR_SOR_SPBIT_MASK	3		/* combo */
+#define	IPR_SOR_SPARMED(sor)	(((uintptr_t)(sor) & IPR_SOR_SPARM_MASK) != 0)
+#define	IPR_SOR_SPREQ(sor)	(((uintptr_t)(sor) & IPR_SOR_SPREQ_MASK) != 0)
+#define	IPR_SOR_PORT(sor)	((ipc_port_t)((uintptr_t)(sor) & ~IPR_SOR_SPBIT_MASK))
+#define	IPR_SOR_MAKE(p, m)	((ipc_port_t)((uintptr_t)(p) | (m)))
+
+/* The port's queue is at its limit (xnu's ip_full) */
+#define	ip_full(port)		((port)->ip_msgcount >= (port)->ip_qlimit)
+
+/*
  *	Taking the ipc_port_multiple lock grants the privilege
  *	to lock multiple ports at once.  No ports must locked
  *	when it is taken.
@@ -408,13 +424,24 @@ extern ipc_port_timestamp_t ipc_port_timestamp(void);
 				     MACH_PORT_RIGHT_SEND,		\
 				     (ipc_object_t *) (portp))
 
-/* Allocate a dead-name request slot */
+/* Allocate a dead-name (and maybe send-possible) request slot */
 extern kern_return_t
 ipc_port_dnrequest(
 	ipc_port_t			port,
 	mach_port_name_t			name,
 	ipc_port_t			soright,
+	boolean_t			send_possible,
+	boolean_t			immediate,
 	ipc_port_request_index_t	*indexp);
+
+/* Arm a delayed send-possible request (MACH_SEND_NOTIFY on a full queue) */
+extern boolean_t ipc_port_sparm_name(
+	ipc_space_t		space,
+	mach_port_name_t	name);
+
+/* Send the armed send-possible notifications; nothing locked */
+extern void ipc_port_spnotify(
+	ipc_port_t	port);
 
 /* Grow a port's table of dead-name requests */
 extern kern_return_t ipc_port_dngrow(
