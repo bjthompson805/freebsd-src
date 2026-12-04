@@ -842,6 +842,9 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(374, darwin_kevent_qos, 8, "kevent_qos");
 	darwin_sysent_set(DARWIN_MACH_BASE + 61, darwin_thread_switch, 3,
 	    "thread_switch");
+	/* swtch_pri(pri) and swtch(): the same, swtch without the priority */
+	darwin_sysent_set(DARWIN_MACH_BASE + 59, darwin_swtch_pri, 1, "swtch_pri");
+	darwin_sysent_set(DARWIN_MACH_BASE + 60, darwin_swtch_pri, 0, "swtch");
 	darwin_sysent_set(367, darwin_workq_open, 0, "workq_open");
 	darwin_sysent_set(368, darwin_workq_kernreturn, 4, "workq_kernreturn");
 	darwin_sysent_set(360, darwin_bsdthread_create, 5, "bsdthread_create");

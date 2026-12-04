@@ -1238,6 +1238,28 @@ darwin_pthread_canceled(struct thread *td, void *argp)
 #define	SWITCH_OPTION_OSLOCK_WAIT		5
 
 /*
+ * swtch_pri(pri) and swtch(), Mach traps -59 and -60, as xnu's
+ * osfmk/kern/syscall_subr.c: when no other thread should run here, return
+ * FALSE at once; else yield (swtch_pri depresses its priority for the yield
+ * first) and return whether a yield is still due. sched_runnable() is
+ * FreeBSD's "another thread is runnable on this CPU"; the yield is
+ * sched_relinquish() without the depression, as thread_switch's DEPRESS
+ * options below (this port's choice).
+ */
+int
+darwin_swtch_pri(struct thread *td, void *argp __unused)
+{
+
+	if (!sched_runnable()) {
+		td->td_retval[0] = 0;		/* FALSE */
+		return (0);
+	}
+	sched_relinquish(td);
+	td->td_retval[0] = sched_runnable() != 0;
+	return (0);
+}
+
+/*
  * thread_switch(thread_name, option, option_time), Mach trap -61, as
  * xnu's osfmk/kern/syscall_subr.c: the WAIT options block for option_time
  * (ms; us for DISPATCH_CONTENTION), interruptibly; the others yield.

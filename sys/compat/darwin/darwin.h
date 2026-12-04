@@ -210,6 +210,7 @@ int	darwin_kevent64(struct thread *, void *);
 int	darwin_kevent_qos(struct thread *, void *);
 uint64_t darwin_mach_time_now(void);		/* darwin_psynch_glue.c */
 int	darwin_thread_switch(struct thread *, void *);	/* darwin_pthread.c */
+int	darwin_swtch_pri(struct thread *, void *);	/* darwin_pthread.c */
 
 /* darwin_workq.c */
 void	darwin_workq_init(void);
