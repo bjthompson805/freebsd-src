@@ -266,6 +266,16 @@ int	darwin_sigpending(struct thread *, void *);
 int	darwin_sigsuspend(struct thread *, void *);
 int	darwin_setitimer(struct thread *, void *);
 int	darwin_getitimer(struct thread *, void *);
+int	darwin_reboot(struct thread *, void *);
+/* darwin_spawn.c */
+int	darwin_posix_spawn(struct thread *, void *);
+/* darwin_file.c: Darwin open flags, as darwin_open translates them */
+int	darwin_spawn_oflags(int);
+/* mach_traps.c (mach.ko): posix_spawn port actions, applied to p's task */
+int	mach_spawn_port_actions(struct proc *p, const void *acts, int count,
+	    int proctype);
+/* mach_traps.c (mach.ko): target names the caller's own task */
+int	mach_darwin_task_is_self(mach_port_name_t target);
 /* darwin_sysctl.c */
 int	darwin_sysctl(struct thread *, void *);
 int	darwin_sysctlbyname(struct thread *, void *);

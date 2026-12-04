@@ -13,6 +13,7 @@ SRCS=	darwin_commpage.c \
 	darwin_signal.c \
 	darwin_route.c \
 	darwin_socket.c \
+	darwin_spawn.c \
 	darwin_sysctl.c \
 	darwin_sysvec.c \
 	darwin_ulock.c \

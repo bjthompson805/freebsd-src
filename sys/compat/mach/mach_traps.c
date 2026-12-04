@@ -426,6 +426,184 @@ out:
 }
 
 /*
+ * mach_spawn_port_actions: darwin.ko's posix_spawn port actions, as
+ * xnu-7195's exec_handle_port_actions and exec_handle_spawnattr_policy
+ * (bsd/kern/kern_exec.c). acts is the _ps_port_action_t array, already in
+ * the kernel. Each name is a send right in the caller's space, copied in
+ * MACH_MSG_TYPE_COPY_SEND (the caller keeps its own), and is applied to
+ * target's task: the spawned child before it first runs, or the caller
+ * itself for POSIX_SPAWN_SETEXEC, since mach.ko keeps the task across
+ * exec. proctype is psa_apptype; it and the watch ports are recorded for
+ * the exec hook, as sys_task_set_importance_watchports_np records them
+ * (and with its rule: a port whose receive right the caller holds is not
+ * a watch port).
+ *
+ * No counterpart here, so the right is dropped: PSPA_AU_SESSION (no audit
+ * sessions), PSPA_PTRAUTH_TASK_PORT (no pointer authentication; xnu
+ * without HAS_APPLE_PAC drops it too) and PSPA_SUID_CRED (no set-id exec
+ * credential check).
+ *
+ * Returns 0 or an errno, EINVAL as xnu: an unknown type, too many watch or
+ * registered ports, more than one PTRAUTH or SUID_CRED action, a name that
+ * is not a send right, or a set that failed.
+ */
+struct mach_spawn_port_action {		/* xnu-7195 _ps_port_action_t */
+	int			port_type;
+	exception_mask_t	mask;
+	mach_port_name_t	new_port;
+	exception_behavior_t	behavior;
+	thread_state_flavor_t	flavor;
+	int			which;
+};
+CTASSERT(sizeof(struct mach_spawn_port_action) == 24);
+
+#define	XNU_PSPA_SPECIAL		0
+#define	XNU_PSPA_EXCEPTION		1
+#define	XNU_PSPA_AU_SESSION		2
+#define	XNU_PSPA_IMP_WATCHPORTS		3
+#define	XNU_PSPA_REGISTERED_PORTS	4
+#define	XNU_PSPA_PTRAUTH_TASK_PORT	5
+#define	XNU_PSPA_SUID_CRED		6
+#define	XNU_TASK_MAX_WATCHPORT_COUNT	32	/* osfmk/mach/mach_param.h */
+
+int	mach_spawn_port_actions(struct proc *target, const void *actsp,
+	    int count, int proctype);
+int	mach_task_init_lazy(struct proc *p);	/* kern/task.c */
+
+int
+mach_spawn_port_actions(struct proc *target, const void *actsp, int count,
+    int proctype)
+{
+	const struct mach_spawn_port_action *acts = actsp;
+	ipc_space_t space;
+	ipc_port_t port, *watch = NULL, *reg = NULL;
+	task_t task;
+	int apptype, error = 0, i, nwatch = 0, nreg = 0, nptr = 0, nsuid = 0;
+	int iw = 0, ir = 0;
+
+	if (target->p_machdata == NULL && mach_task_init_lazy(target) != 0)
+		return (ENOMEM);
+	task = mach_proc_task(target);
+	if (task == TASK_NULL || current_task() == TASK_NULL)
+		return (EINVAL);
+	space = current_task()->itk_space;
+
+	for (i = 0; i < count; i++) {
+		switch (acts[i].port_type) {
+		case XNU_PSPA_SPECIAL:
+		case XNU_PSPA_EXCEPTION:
+		case XNU_PSPA_AU_SESSION:
+			break;
+		case XNU_PSPA_IMP_WATCHPORTS:
+			if (++nwatch > XNU_TASK_MAX_WATCHPORT_COUNT)
+				return (EINVAL);
+			break;
+		case XNU_PSPA_REGISTERED_PORTS:
+			if (++nreg > TASK_PORT_REGISTER_MAX)
+				return (EINVAL);
+			break;
+		case XNU_PSPA_PTRAUTH_TASK_PORT:
+			if (++nptr > 1)
+				return (EINVAL);
+			break;
+		case XNU_PSPA_SUID_CRED:
+			if (++nsuid > 1)
+				return (EINVAL);
+			break;
+		default:
+			return (EINVAL);
+		}
+	}
+	if (nwatch > 0)
+		watch = malloc(nwatch * sizeof(*watch), M_MACH_TMP,
+		    M_WAITOK | M_ZERO);
+	if (nreg > 0)
+		reg = kalloc(nreg * sizeof(*reg));
+
+	for (i = 0; i < count && error == 0; i++) {
+		port = IP_NULL;
+		if (MACH_PORT_NAME_VALID(acts[i].new_port)) {
+			if (ipc_object_copyin(space, acts[i].new_port,
+			    MACH_MSG_TYPE_COPY_SEND, (ipc_object_t *)&port) !=
+			    KERN_SUCCESS) {
+				error = EINVAL;
+				break;
+			}
+		} else if (acts[i].new_port == MACH_PORT_NAME_DEAD)
+			port = IP_DEAD;
+
+		switch (acts[i].port_type) {
+		case XNU_PSPA_SPECIAL:
+			/* consumes the right on success */
+			if (task_set_special_port(task, acts[i].which, port) !=
+			    KERN_SUCCESS)
+				error = EINVAL;
+			else
+				port = IP_NULL;
+			break;
+		case XNU_PSPA_EXCEPTION:
+			/* consumes the right */
+			if (task_set_exception_ports(task, acts[i].mask, port,
+			    acts[i].behavior, acts[i].flavor) != KERN_SUCCESS)
+				error = EINVAL;
+			port = IP_NULL;
+			break;
+		case XNU_PSPA_IMP_WATCHPORTS:
+			if (IP_VALID(port)) {
+				ip_lock(port);
+				if (ip_active(port) &&
+				    port->ip_receiver == space &&
+				    port->ip_receiver_name !=
+				    MACH_PORT_NAME_NULL) {
+					ip_unlock(port);
+					break;	/* the caller's own: dropped */
+				}
+				ip_unlock(port);
+				watch[iw++] = port;
+				port = IP_NULL;
+			}
+			break;
+		case XNU_PSPA_REGISTERED_PORTS:
+			reg[ir++] = port;
+			port = IP_NULL;
+			break;
+		default:
+			/* AU_SESSION, PTRAUTH_TASK_PORT, SUID_CRED: dropped */
+			break;
+		}
+		if (IP_VALID(port))
+			ipc_port_release_send(port);
+	}
+
+	if (error == 0 && nreg > 0) {
+		/* consumes reg and the rights in it */
+		if (mach_ports_register(task, reg, nreg) != KERN_SUCCESS)
+			error = EINVAL;
+		else
+			reg = NULL;
+	}
+	apptype = task_imp_proctype_to_apptype(proctype);
+	if (error == 0 && (apptype != TASK_APPTYPE_NONE || iw > 0)) {
+		/* takes over watch and the rights in it */
+		task_importance_set_spawn_attrs(task, apptype,
+		    iw > 0 ? watch : NULL, iw);
+		if (iw > 0)
+			watch = NULL;
+	}
+
+	for (i = 0; watch != NULL && i < iw; i++)
+		ipc_port_release_send(watch[i]);
+	if (watch != NULL)
+		free(watch, M_MACH_TMP);
+	for (i = 0; reg != NULL && i < ir; i++)
+		if (IP_VALID(reg[i]))
+			ipc_port_release_send(reg[i]);
+	if (reg != NULL)
+		kfree(reg, nreg * sizeof(*reg));
+	return (error);
+}
+
+/*
  * task_importance_assertion_np (nextbsd#539 part G): hold or drop one
  * external (userspace-managed) importance assertion on the caller's own
  * task.
@@ -695,6 +873,22 @@ mach_trap_target_is_self(mach_port_name_t target)
 	    (task_t)port->ip_kobject : TASK_NULL;
 	ip_unlock(port);
 	return (task == self);
+}
+
+/*
+ * For darwin.ko, whose traps carry xnu's target where NextBSD's do not
+ * (_kernelrpc_mach_port_request_notification_trap): the same check, after
+ * giving the caller its task if it has none yet.
+ */
+int	mach_darwin_task_is_self(mach_port_name_t target);
+
+int
+mach_darwin_task_is_self(mach_port_name_t target)
+{
+
+	if (curproc->p_machdata == NULL && mach_task_init_lazy(curproc) != 0)
+		return (0);
+	return (mach_trap_target_is_self(target));
 }
 
 int

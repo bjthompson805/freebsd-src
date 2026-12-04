@@ -289,6 +289,22 @@ darwin_vfork(struct thread *td, void *args __unused)
 	return (darwin_fork_common(td, RFFDG | RFPROC | RFMEM | RFPPWAIT));
 }
 
+/*
+ * reboot(howto, msg): refused for everyone, root included (my choice). A
+ * Darwin program has no business rebooting the FreeBSD host, and launchd
+ * acting as the system launchd (not process 1) ends its shutdown with it.
+ * xnu answers EPERM to a non-root caller.
+ */
+int
+darwin_reboot(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	DARWIN_DPRINTF("pid %d (%s): reboot(%#lx) refused\n",
+	    td->td_proc->p_pid, td->td_proc->p_comm, (u_long)a[0]);
+	return (EPERM);
+}
+
 /* ---- wait4, getrusage ---- */
 
 /* SDK sys/wait.h */

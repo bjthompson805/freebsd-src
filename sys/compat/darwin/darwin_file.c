@@ -82,6 +82,14 @@ darwin_oflags(int f)
 	return (r);
 }
 
+/* posix_spawn's open file actions (darwin_spawn.c) */
+int
+darwin_spawn_oflags(int f)
+{
+
+	return (darwin_oflags(f));
+}
+
 /* Back to Darwin's flags, for F_GETFL. */
 static int
 darwin_oflags_out(int r)

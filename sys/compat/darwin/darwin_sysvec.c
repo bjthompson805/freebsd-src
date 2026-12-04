@@ -495,6 +495,12 @@ static const struct {
 	{ 201,	SYS_ftruncate,	"ftruncate" },
 	/* struct pollfd and the POLL* bits Darwin shares are FreeBSD's */
 	{ 230,	SYS_poll,	"poll" },
+	/*
+	 * initgroups(gidsetsize, gidset, gmuid) is xnu's setgroups with the
+	 * uid for memberd's dynamic groups; there is no memberd, so gmuid is
+	 * dropped (my choice) and the list is set as setgroups (80) sets it.
+	 */
+	{ 243,	SYS_setgroups,	"initgroups" },
 	{ 310,	SYS_getsid,	"getsid" },
 	{ 106,	SYS_listen,	"listen" },
 	{ 134,	SYS_shutdown,	"shutdown" },	/* SHUT_* are the same */
@@ -566,6 +572,29 @@ darwin_sysent_set(int idx, sy_call_t *fn, int narg, const char *name)
 	darwin_sysent[idx].sy_narg = narg;
 	darwin_sysent[idx].sy_thrcnt = SY_THR_STATIC;
 	darwin_syscallnames[idx] = name;
+}
+
+/*
+ * _kernelrpc_mach_port_request_notification_trap (-77): xnu's takes
+ * (target, name, msgid, sync, notify, notifyPoly, previous); mach.ko's is
+ * NextBSD's, without target, acting on the caller's own space. Passed
+ * straight through, every argument was one off and the call failed
+ * (KERN_INVALID_VALUE, which libsyscall does not retry over MIG). So check
+ * target as xnu does, the caller's own task or MACH_SEND_INVALID_DEST, and
+ * hand mach.ko the rest.
+ */
+static sy_call_t *darwin_mach_request_notification;
+
+static int
+darwin_request_notification_trap(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	if (!mach_darwin_task_is_self((mach_port_name_t)a[0])) {
+		td->td_retval[0] = 0x10000003;	/* MACH_SEND_INVALID_DEST */
+		return (0);
+	}
+	return (darwin_mach_request_notification(td, &a[1]));
 }
 
 static int
@@ -712,6 +741,9 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(410, darwin_sigsuspend, 1, "sigsuspend_nocancel");
 	darwin_sysent_set(83, darwin_setitimer, 3, "setitimer");
 	darwin_sysent_set(86, darwin_getitimer, 2, "getitimer");
+	darwin_sysent_set(55, darwin_reboot, 2, "reboot");
+	/* darwin_spawn.c */
+	darwin_sysent_set(244, darwin_posix_spawn, 5, "posix_spawn");
 	/* darwin_sysctl.c */
 	darwin_sysent_set(202, darwin_sysctl, 6, "sysctl");
 	darwin_sysent_set(274, darwin_sysctlbyname, 6, "sysctlbyname");
@@ -827,6 +859,15 @@ darwin_sysvec_init(void)
 		darwin_syscallnames[DARWIN_MACH_BASE +
 		    darwin_mach_traps[i].trap] = darwin_mach_traps[i].name;
 		nmach++;
+	}
+	/* xnu's request_notification has a target first: wrap mach.ko's */
+	if (darwin_sysent[DARWIN_MACH_BASE + 77].sy_call !=
+	    darwin_nosys_sysent.sy_call) {
+		darwin_mach_request_notification =
+		    darwin_sysent[DARWIN_MACH_BASE + 77].sy_call;
+		darwin_sysent_set(DARWIN_MACH_BASE + 77,
+		    darwin_request_notification_trap, 7,
+		    "_kernelrpc_mach_port_request_notification_trap");
 	}
 	if (nmach == 0)
 		printf("darwin: no Mach traps (kernel without options "
