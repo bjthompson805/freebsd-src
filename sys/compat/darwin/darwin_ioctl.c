@@ -24,7 +24,9 @@
  *   the same direction bits, a 13-bit length, group << 8 | number), and the
  *   DRM uapi structures have fixed-size members only, laid out alike on
  *   both arm64 ABIs; the command is the Linux uapi's, which no Darwin
- *   program sends to anything else.
+ *   program sends to anything else. One value differs: PRIME_HANDLE_TO_FD's
+ *   DRM_CLOEXEC flag is the platform's O_CLOEXEC (see below). The dma-buf
+ *   commands (group 'b') go through likewise on a dma-buf DRM exported.
  *
  * Every other command is refused with ENOTTY and logged ("not translated"),
  * never passed through: a Darwin number can mean something else here.
@@ -168,6 +170,73 @@ darwin_is_drm_fd(struct thread *td, int fd)
 	return (drm);
 }
 
+/*
+ * Whether fd is a dma-buf: drm-kmod's dma-buf files have their own type
+ * (drivers/dma-buf/dma-buf.c: DTYPE_DMABUF, 100, "to upstream"; FreeBSD's
+ * sys/file.h has none yet).
+ */
+#ifndef DTYPE_DMABUF
+#define	DTYPE_DMABUF	100
+#endif
+
+static bool
+darwin_is_dmabuf_fd(struct thread *td, int fd)
+{
+	struct file *fp;
+	bool dmabuf;
+
+	if (fget(td, fd, &cap_ioctl_rights, &fp) != 0)
+		return (false);
+	dmabuf = fp->f_type == DTYPE_DMABUF;
+	fdrop(fp, td);
+	return (dmabuf);
+}
+
+/*
+ * DRM_IOCTL_PRIME_HANDLE_TO_FD (_IOWR('d', 0x2d, struct drm_prime_handle)):
+ * its flags are DRM_CLOEXEC and DRM_RDWR, which the uapi (drm.h) defines as
+ * the platform's O_CLOEXEC and O_RDWR. O_RDWR is 2 on both; Darwin's
+ * O_CLOEXEC (0x01000000, the SDK's fcntl.h) is FreeBSD's 0x00100000. The
+ * one OS-dependent value in the DRM uapi structures: translated for the
+ * call, and the caller's flags put back after it.
+ */
+#define	D_DRM_IOCTL_PRIME_HANDLE_TO_FD	0xc00c642d
+#define	D_O_CLOEXEC			0x01000000
+
+struct darwin_drm_prime_handle {
+	uint32_t	handle;
+	uint32_t	flags;
+	int32_t		fd;
+};
+
+static int
+darwin_drm_prime_handle_to_fd(struct thread *td, int fd, void *uaddr)
+{
+	struct darwin_drm_prime_handle args;
+	struct ioctl_args ia;
+	uint32_t dflags;
+	int error;
+
+	if ((error = copyin(uaddr, &args, sizeof(args))) != 0)
+		return (error);
+	dflags = args.flags;
+	if ((dflags & ~(uint32_t)(D_O_CLOEXEC | O_ACCMODE)) != 0)
+		return (EINVAL);
+	args.flags = (dflags & O_ACCMODE) |
+	    ((dflags & D_O_CLOEXEC) != 0 ? O_CLOEXEC : 0);
+	if ((error = copyout(&args, uaddr, sizeof(args))) != 0)
+		return (error);
+	ia.fd = fd;
+	ia.com = D_DRM_IOCTL_PRIME_HANDLE_TO_FD;
+	ia.data = uaddr;
+	error = sys_ioctl(td, &ia);
+	if (copyin(uaddr, &args, sizeof(args)) == 0) {
+		args.flags = dflags;
+		(void)copyout(&args, uaddr, sizeof(args));
+	}
+	return (error);
+}
+
 /* ioctl(fd, request, arg) */
 int
 darwin_ioctl(struct thread *td, void *argp)
@@ -239,6 +308,22 @@ darwin_ioctl(struct thread *td, void *argp)
 	}
 
 	if (IOCGROUP(com) == 'd' && darwin_is_drm_fd(td, fd)) {
+		if (com == D_DRM_IOCTL_PRIME_HANDLE_TO_FD)
+			return (darwin_drm_prime_handle_to_fd(td, fd, uaddr));
+		ia.fd = fd;
+		ia.com = com;
+		ia.data = uaddr;
+		return (sys_ioctl(td, &ia));
+	}
+
+	/*
+	 * dma-buf: the uapi's commands of group 'b' (drm-uapi/dma-buf.h:
+	 * SYNC 0, SET_NAME 1, EXPORT_SYNC_FILE 2, IMPORT_SYNC_FILE 3) on a
+	 * dma-buf exported by DRM, as for the DRM device: the same encoding,
+	 * fixed-size members.
+	 */
+	if (IOCGROUP(com) == 'b' && (com & 0xff) <= 3 &&
+	    darwin_is_dmabuf_fd(td, fd)) {
 		ia.fd = fd;
 		ia.com = com;
 		ia.data = uaddr;
