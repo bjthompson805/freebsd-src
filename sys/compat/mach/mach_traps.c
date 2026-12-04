@@ -438,9 +438,10 @@ out:
  * (and with its rule: a port whose receive right the caller holds is not
  * a watch port).
  *
- * No counterpart here, so the right is dropped: PSPA_AU_SESSION (no audit
- * sessions), PSPA_PTRAUTH_TASK_PORT (no pointer authentication; xnu
- * without HAS_APPLE_PAC drops it too) and PSPA_SUID_CRED (no set-id exec
+ * PSPA_AU_SESSION puts target in the audit session the port names
+ * (mach_audit.c). No counterpart here, so the right is dropped:
+ * PSPA_PTRAUTH_TASK_PORT (no pointer authentication; xnu without
+ * HAS_APPLE_PAC drops it too) and PSPA_SUID_CRED (no set-id exec
  * credential check).
  *
  * Returns 0 or an errno, EINVAL as xnu: an unknown type, too many watch or
@@ -468,6 +469,7 @@ CTASSERT(sizeof(struct mach_spawn_port_action) == 24);
 
 int	mach_spawn_port_actions(struct proc *target, const void *actsp,
 	    int count, int proctype);
+int	mach_audit_session_spawnjoin(struct proc *p, ipc_port_t port);
 int	mach_task_init_lazy(struct proc *p);	/* kern/task.c */
 
 int
@@ -567,8 +569,13 @@ mach_spawn_port_actions(struct proc *target, const void *actsp, int count,
 			reg[ir++] = port;
 			port = IP_NULL;
 			break;
+		case XNU_PSPA_AU_SESSION:
+			/* audit_session_spawnjoin (mach_audit.c), consumes */
+			error = mach_audit_session_spawnjoin(target, port);
+			port = IP_NULL;
+			break;
 		default:
-			/* AU_SESSION, PTRAUTH_TASK_PORT, SUID_CRED: dropped */
+			/* PTRAUTH_TASK_PORT, SUID_CRED: dropped */
 			break;
 		}
 		if (IP_VALID(port))

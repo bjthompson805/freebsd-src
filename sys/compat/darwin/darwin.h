@@ -70,6 +70,8 @@ int	darwin_setrlimit(struct thread *, void *);
 int	darwin_getentropy(struct thread *, void *);
 int	darwin_pipe(struct thread *, void *);
 int	darwin_csops(struct thread *, void *);
+int	darwin_chmod_extended(struct thread *, void *);
+int	darwin_fchmod_extended(struct thread *, void *);
 int	darwin_csops_audittoken(struct thread *, void *);
 int	darwin_csrctl(struct thread *, void *);
 int	darwin_gethostuuid(struct thread *, void *);
@@ -284,6 +286,15 @@ int	mach_spawn_port_actions(struct proc *p, const void *acts, int count,
 int	mach_darwin_task_is_self(mach_port_name_t target);
 /* mach_traps.c (mach.ko): thread_get_special_reply_port */
 mach_port_name_t	mach_darwin_special_reply_port(void);
+/* mach_audit.c (mach.ko): audit sessions, as xnu */
+int	mach_darwin_auditon(struct thread *, void *);
+int	mach_darwin_getauid(struct thread *, void *);
+int	mach_darwin_setauid(struct thread *, void *);
+int	mach_darwin_getaudit_addr(struct thread *, void *);
+int	mach_darwin_setaudit_addr(struct thread *, void *);
+int	mach_darwin_audit_session_self(struct thread *, void *);
+int	mach_darwin_audit_session_join(struct thread *, void *);
+int	mach_darwin_audit_session_port(struct thread *, void *);
 /* ipc_pset.c (mach.ko): kevent_qos's data_out buffer for EVFILT_MACHPORT */
 int	mach_kevent_data_begin(uint64_t out, uint64_t size);
 uint64_t	mach_kevent_data_end(void);

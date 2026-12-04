@@ -20,7 +20,7 @@ SRCS=	clock_server.c compat_stubs.c host_priv_server.c iokit_kextd.c \
 	mach_swap_triggers.c mach_syscall_wire.c mach_task.c mach_test.c \
 	mach_thread.c mach_traps.c mach_vm_server.c mach_vm.c proc_info.c \
 	task_server.c vm_map_server.c thread_act_server.c mach_thread_act.c \
-	exc_user.c mach_exc_user.c mach_exception.c \
+	exc_user.c mach_exc_user.c mach_exception.c mach_audit.c \
 	opt_compat_mach.h vnode_if.h
 
 # As COMPAT_MACH_C in conf/kern.pre.mk; the code isn't -Werror clean.

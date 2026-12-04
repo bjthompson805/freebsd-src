@@ -518,6 +518,8 @@ ipc_kobject_destroy(
 	}
 }
 
+boolean_t	audit_session_notify(mach_msg_header_t *);	/* mach_audit.c */
+
 boolean_t
 ipc_kobject_notify(
 	mach_msg_header_t *request_header,
@@ -546,6 +548,9 @@ ipc_kobject_notify(
 
 		case IKOT_SEMAPHORE:		/* mach_semaphore.c */
 		return semaphore_notify(request_header);
+
+		case IKOT_AU_SESSIONPORT:	/* mach_audit.c */
+		return audit_session_notify(request_header);
 
 		default:
                 return FALSE;

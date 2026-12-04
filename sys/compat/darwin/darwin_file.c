@@ -299,6 +299,61 @@ darwin_fstat64_extended(struct thread *td, void *argp)
 	return (darwin_stat_extended(td, argp, darwin_fstat64));
 }
 
+/*
+ * chmod_extended(path, uid, gid, mode, xsecurity) (282) and
+ * fchmod_extended(fd, uid, gid, mode, xsecurity) (283), as xnu-7195
+ * vfs_syscalls.c: the owner unless KAUTH_UID_NONE, the group unless
+ * KAUTH_GID_NONE, the mode (& ALLPERMS) unless -1. xsecurity is a kauth
+ * filesec ACL; ACLs aren't translated here (see stat64_extended), so the
+ * values that set none are accepted -- NULL, _FILESEC_REMOVE_ACL (1) and,
+ * for fchmod_extended, -1 -- and a real ACL is ENOTSUP (my choice).
+ */
+#define	D_KAUTH_UID_NONE	(~(uid_t)0 - 100)
+#define	D_KAUTH_GID_NONE	(~(gid_t)0 - 100)
+
+static int
+darwin_chmod_extended_at(struct thread *td, int fd, const char *path,
+    enum uio_seg seg, int flag, register_t *a)
+{
+	uid_t uid = (uid_t)a[1];
+	gid_t gid = (gid_t)a[2];
+	int mode = (int)a[3];
+	uintptr_t xsec = (uintptr_t)a[4];
+	int error;
+
+	if (xsec != 0 && xsec != 1 && xsec != (uintptr_t)-1)
+		return (ENOTSUP);
+	if (uid != D_KAUTH_UID_NONE || gid != D_KAUTH_GID_NONE) {
+		error = kern_fchownat(td, fd, path, seg,
+		    uid != D_KAUTH_UID_NONE ? uid : (uid_t)-1,
+		    gid != D_KAUTH_GID_NONE ? gid : (gid_t)-1, flag);
+		if (error != 0)
+			return (error);
+	}
+	if (mode != -1)
+		return (kern_fchmodat(td, fd, path, seg, mode & ALLPERMS,
+		    flag));
+	return (0);
+}
+
+int
+darwin_chmod_extended(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (darwin_chmod_extended_at(td, AT_FDCWD, (const char *)a[0],
+	    UIO_USERSPACE, 0, a));
+}
+
+int
+darwin_fchmod_extended(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	return (darwin_chmod_extended_at(td, (int)a[0], "", UIO_SYSSPACE,
+	    AT_EMPTY_PATH, a));
+}
+
 /* gettid(uidp, gidp): no per-thread identity here; xnu then says ESRCH. */
 int
 darwin_gettid(struct thread *td __unused, void *argp __unused)

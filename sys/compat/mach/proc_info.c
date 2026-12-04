@@ -480,19 +480,22 @@ proc_info(int op, pid_t pid, uint32_t flavor, uint64_t arg, void *addr,
  * userland: auid, euid, egid, ruid, rgid, pid, asid, tid.  launchd's
  * job_mig_intran resolves callers by val[5], and launchd/notifyd authorise
  * on val[1] (euid), so the trailer and the stored task copy must agree.
+ * val[0] and val[6] are the audit user and session, as xnu, from the
+ * credential's cr_audit (mach_audit.c keeps them); val[7], xnu's pid
+ * version, is 0 (FreeBSD has none).
  */
 void
 mach_audit_token_from_cred(struct ucred *cred, pid_t pid, audit_token_t *tok)
 {
 
-	tok->val[0] = 0; /* wat: cred->cr_au.ai_auid; */
+	tok->val[0] = cred->cr_audit.ai_auid;
 	tok->val[1] = cred->cr_uid;
 	tok->val[2] = cred->cr_gid;
 	tok->val[3] = cred->cr_ruid;
 	tok->val[4] = cred->cr_rgid;
 	tok->val[5] = pid;
-	tok->val[6] = 0; /* wat: cred->cr_au.ai_asid; */
-	tok->val[7] = 0; /* wat: cred->cr_au.ai_termid.port; */
+	tok->val[6] = cred->cr_audit.ai_asid;
+	tok->val[7] = 0;
 }
 
 /*

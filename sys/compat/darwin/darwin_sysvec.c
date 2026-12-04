@@ -663,6 +663,21 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(42, darwin_pipe, 0, "pipe");
 	darwin_sysent_set(169, darwin_csops, 4, "csops");
 	darwin_sysent_set(170, darwin_csops_audittoken, 5, "csops_audittoken");
+	darwin_sysent_set(282, darwin_chmod_extended, 5, "chmod_extended");
+	darwin_sysent_set(283, darwin_fchmod_extended, 5, "fchmod_extended");
+
+	/* mach_audit.c (mach.ko): audit sessions */
+	darwin_sysent_set(351, mach_darwin_auditon, 3, "auditon");
+	darwin_sysent_set(353, mach_darwin_getauid, 1, "getauid");
+	darwin_sysent_set(354, mach_darwin_setauid, 1, "setauid");
+	darwin_sysent_set(357, mach_darwin_getaudit_addr, 2, "getaudit_addr");
+	darwin_sysent_set(358, mach_darwin_setaudit_addr, 2, "setaudit_addr");
+	darwin_sysent_set(428, mach_darwin_audit_session_self, 0,
+	    "audit_session_self");
+	darwin_sysent_set(429, mach_darwin_audit_session_join, 1,
+	    "audit_session_join");
+	darwin_sysent_set(432, mach_darwin_audit_session_port, 2,
+	    "audit_session_port");
 	darwin_sysent_set(483, darwin_csrctl, 3, "csrctl");
 	darwin_sysent_set(142, darwin_gethostuuid, 2, "gethostuuid");
 	darwin_sysent_set(266, darwin_shm_open, 3, "shm_open");
