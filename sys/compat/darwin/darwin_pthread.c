@@ -60,6 +60,10 @@ struct darwin_pdata {
 	/* proc_info: memorystatus dirty bits (xnu's P_DIRTY_*), pcontrol */
 	uint32_t	dirty;
 	int		pcontrol;
+	/* code signing (darwin_cs.c): xnu's p_csflags, signature, p_textoff */
+	uint32_t	csflags;
+	struct darwin_csblob *cs;
+	uint64_t	textoff;
 	/* threads with any of xnu's uthread flags below set */
 	LIST_HEAD(, darwin_tdata) tdata;
 };
@@ -125,6 +129,7 @@ darwin_pdata_free(struct darwin_pdata *pd)
 
 	if (pd == NULL)
 		return;
+	darwin_cs_rele(pd->cs);
 	darwin_workq_free(pd->wq);
 	while ((tdd = LIST_FIRST(&pd->tdata)) != NULL) {
 		LIST_REMOVE(tdd, link);
@@ -228,6 +233,79 @@ darwin_pdata_pcontrol(struct proc *p, int set, int value)
 	return (value);
 }
 
+/*
+ * Code signing state (darwin_cs.c), set by the image activator after
+ * sv_onexec_old dropped the old entry; takes the reference on cs. A
+ * process with no entry (not a Darwin one) has csflags 0 and no signature.
+ */
+void
+darwin_pdata_set_cs(struct proc *p, uint32_t flags, struct darwin_csblob *cs,
+    uint64_t textoff)
+{
+	struct darwin_pdata *pd;
+	struct darwin_csblob *old;
+
+	pd = darwin_pdata_get(p);
+	old = pd->cs;
+	pd->csflags = flags;
+	pd->cs = cs;
+	pd->textoff = textoff;
+	mtx_unlock(&darwin_pmtx);
+	darwin_cs_rele(old);
+}
+
+/* The csflags; *csp a held reference to the signature, or NULL. */
+uint32_t
+darwin_pdata_cs(struct proc *p, struct darwin_csblob **csp, uint64_t *textoff)
+{
+	struct darwin_pdata *pd;
+	uint32_t flags = 0;
+
+	*csp = NULL;
+	*textoff = 0;
+	mtx_lock(&darwin_pmtx);
+	if ((pd = darwin_pdata_find(p)) != NULL) {
+		flags = pd->csflags;
+		*csp = pd->cs;
+		*textoff = pd->textoff;
+		darwin_cs_hold(pd->cs);
+	}
+	mtx_unlock(&darwin_pmtx);
+	return (flags);
+}
+
+/* Clears, then sets, csflags; *oldp the flags before. */
+void
+darwin_pdata_csflags(struct proc *p, uint32_t clear, uint32_t set,
+    uint32_t *oldp)
+{
+	struct darwin_pdata *pd;
+
+	*oldp = 0;
+	mtx_lock(&darwin_pmtx);
+	if ((pd = darwin_pdata_find(p)) != NULL) {
+		*oldp = pd->csflags;
+		pd->csflags = (pd->csflags & ~clear) | set;
+	}
+	mtx_unlock(&darwin_pmtx);
+}
+
+/* Sets csflags if the process is CS_VALID (0x1), else EINVAL. */
+int
+darwin_pdata_csflags_valid(struct proc *p, uint32_t set)
+{
+	struct darwin_pdata *pd;
+	int error = EINVAL;
+
+	mtx_lock(&darwin_pmtx);
+	if ((pd = darwin_pdata_find(p)) != NULL && (pd->csflags & 0x1) != 0) {
+		pd->csflags |= set;
+		error = 0;
+	}
+	mtx_unlock(&darwin_pmtx);
+	return (error);
+}
+
 /* exec: a new image registers again (sv_onexec_old calls this). */
 void
 darwin_pdata_exec(struct proc *p)
@@ -264,6 +342,7 @@ darwin_pdata_fork(void *arg __unused, struct proc *p1, struct proc *p2,
 		npd->wq = NULL;		/* and no workqueue until workq_open */
 		npd->main_tid = FIRST_THREAD_IN_PROC(p2) != NULL ?
 		    FIRST_THREAD_IN_PROC(p2)->td_tid : 0;
+		darwin_cs_hold(npd->cs);	/* same image, same csflags */
 		LIST_INSERT_HEAD(PHASH(p2), npd, link);
 		npd = NULL;
 	}

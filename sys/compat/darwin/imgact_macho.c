@@ -63,6 +63,9 @@ struct macho_image {
 	bool		has_thread;
 	uint64_t	thread_pc;
 	const char	*dylinker;
+	/* LC_CODE_SIGNATURE (darwin_cs.c); cs_size 0: none, or malformed */
+	uint32_t	cs_off;
+	uint32_t	cs_size;
 };
 
 static int
@@ -244,6 +247,23 @@ macho_load_headers(struct macho_image *mi, uint32_t filetype)
 			    dc->name_offset >= lc->cmdsize)
 				return (ENOEXEC);
 			mi->dylinker = (const char *)lc + dc->name_offset;
+			break;
+		}
+		case MACHO_LC_CODE_SIGNATURE: {
+			const struct macho_linkedit_data_command *ld =
+			    (const void *)lc;
+
+			/*
+			 * xnu's load_code_signature checks; a bad one leaves
+			 * the image unsigned (macOS: no global enforcement).
+			 * The first one counts (my choice).
+			 */
+			if (lc->cmdsize == sizeof(*ld) && mi->cs_size == 0 &&
+			    (uint64_t)ld->dataoff + ld->datasize <=
+			    mi->slice_size) {
+				mi->cs_off = ld->dataoff;
+				mi->cs_size = ld->datasize;
+			}
 			break;
 		}
 		default:
@@ -455,10 +475,12 @@ static int
 exec_macho_imgact(struct image_params *imgp)
 {
 	struct macho_image *mi;
+	struct darwin_csblob *cs = NULL, *ocs;
 	struct vmspace *vmspace;
 	vm_map_t map;
 	vm_offset_t hi;
-	uint64_t entry;
+	uint64_t entry, textoff;
+	uint32_t csflags;
 	bool use_dyld;
 	int error;
 
@@ -467,6 +489,17 @@ exec_macho_imgact(struct image_params *imgp)
 	error = macho_load_headers(mi, MACHO_MH_EXECUTE);
 	if (error != 0)
 		goto out;		/* -1: not Mach-O, let others try */
+
+	/* the signature; unsigned if it doesn't pass xnu's checks */
+	if (mi->cs_size != 0 && darwin_cs_load(imgp->vp,
+	    curthread->td_ucred, mi->slice_off + mi->cs_off, mi->cs_size,
+	    &cs) != 0)
+		DARWIN_DPRINTF("%s: bad code signature, unsigned\n",
+		    imgp->execpath != NULL ? imgp->execpath : "?");
+	/* the old image's flags carry CS_EXEC_SET_* over (before the drop) */
+	csflags = darwin_pdata_cs(imgp->proc, &ocs, &textoff);
+	darwin_cs_rele(ocs);
+	csflags = darwin_cs_exec_flags(csflags, cs);
 
 	use_dyld = !mi->has_thread && mi->dylinker != NULL && !darwin_nodyld;
 	if (!mi->has_thread && !use_dyld && mi->dylinker != NULL)
@@ -484,6 +517,9 @@ exec_macho_imgact(struct image_params *imgp)
 	if (error != 0)
 		goto out;
 	imgp->proc->p_sysent = &darwin_sysvec;
+	/* p_textoff: the slice's offset in the file */
+	darwin_pdata_set_cs(imgp->proc, csflags, cs, mi->slice_off);
+	cs = NULL;
 
 	vmspace = imgp->proc->p_vmspace;
 	map = &vmspace->vm_map;
@@ -523,6 +559,7 @@ exec_macho_imgact(struct image_params *imgp)
 	/* dyld finds the executable through the mach_header on the stack. */
 	imgp->reloc_base = use_dyld ? mi->text_vmaddr : 0;
 out:
+	darwin_cs_rele(cs);
 	free(mi->cmds, M_DARWIN);
 	free(mi, M_DARWIN);
 	return (error);

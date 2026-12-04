@@ -155,6 +155,25 @@ int	darwin_pdata_strings(struct proc *p, uint64_t *addr, size_t *len,
 	    int *argc);
 uint32_t darwin_pdata_dirty(struct proc *p, uint32_t set, uint32_t clear);
 int	darwin_pdata_pcontrol(struct proc *p, int set, int value);
+struct darwin_csblob;
+void	darwin_pdata_set_cs(struct proc *p, uint32_t flags,
+	    struct darwin_csblob *cs, uint64_t textoff);
+uint32_t darwin_pdata_cs(struct proc *p, struct darwin_csblob **csp,
+	    uint64_t *textoff);
+void	darwin_pdata_csflags(struct proc *p, uint32_t clear, uint32_t set,
+	    uint32_t *oldp);
+int	darwin_pdata_csflags_valid(struct proc *p, uint32_t set);
+
+/* darwin_cs.c: code signatures and csops */
+struct ucred;
+struct vnode;
+int	darwin_cs_load(struct vnode *vp, struct ucred *cred, uint64_t off,
+	    uint32_t size, struct darwin_csblob **csp);
+uint32_t darwin_cs_flags(const struct darwin_csblob *cs);
+uint32_t darwin_cs_exec_flags(uint32_t oldflags,
+	    const struct darwin_csblob *cs);
+void	darwin_cs_hold(struct darwin_csblob *cs);
+void	darwin_cs_rele(struct darwin_csblob *cs);
 /* darwin_procinfo.c: proc_info beyond the caller's own path and regions */
 int	darwin_procinfo(struct thread *, void *);
 int	darwin_bsdthread_register(struct thread *, void *);

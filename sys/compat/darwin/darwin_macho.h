@@ -70,7 +70,16 @@ struct macho_load_command {
 #define	MACHO_LC_UNIXTHREAD	0x5
 #define	MACHO_LC_LOAD_DYLINKER	0xe
 #define	MACHO_LC_SEGMENT_64	0x19
+#define	MACHO_LC_CODE_SIGNATURE	0x1d
 #define	MACHO_LC_MAIN		(0x28 | MACHO_LC_REQ_DYLD)
+
+/* LC_CODE_SIGNATURE: where in the file (slice) the signature is. */
+struct macho_linkedit_data_command {
+	uint32_t	cmd;
+	uint32_t	cmdsize;
+	uint32_t	dataoff;
+	uint32_t	datasize;
+};
 
 /* vm_prot_t bits in segment commands. */
 #define	MACHO_VM_PROT_READ	0x1
