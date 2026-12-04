@@ -201,7 +201,7 @@ darwin_stat_out(const struct stat *sb, void *uaddr)
 	ds.st_size = sb->st_size;
 	ds.st_blocks = sb->st_blocks;
 	ds.st_blksize = sb->st_blksize;
-	ds.st_flags = sb->st_flags;
+	ds.st_flags = darwin_flags_out(sb->st_flags);	/* darwin_setattr.c */
 	ds.st_gen = sb->st_gen;
 	return (copyout(&ds, uaddr, sizeof(ds)));
 }

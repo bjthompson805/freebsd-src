@@ -710,6 +710,11 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(228, darwin_getattrlist, 5, "fgetattrlist");
 	darwin_sysent_set(476, darwin_getattrlist, 6, "getattrlistat");
 	darwin_sysent_set(461, darwin_getattrlist, 5, "getattrlistbulk");
+	darwin_sysent_set(34, darwin_chflags, 2, "chflags");
+	darwin_sysent_set(35, darwin_fchflags, 2, "fchflags");
+	darwin_sysent_set(221, darwin_setattrlist, 5, "setattrlist");
+	darwin_sysent_set(229, darwin_fsetattrlist, 5, "fsetattrlist");
+	darwin_sysent_set(524, darwin_setattrlistat, 6, "setattrlistat");
 	darwin_sysent_set(489, darwin_mremap_encrypted, 5, "mremap_encrypted");
 	darwin_sysent_set(344, darwin_getdirentries64, 4, "getdirentries64");
 	darwin_sysent_set(345, darwin_statfs64, 2, "statfs64");

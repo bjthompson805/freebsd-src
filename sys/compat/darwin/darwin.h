@@ -90,6 +90,13 @@ int	darwin_sem_post(struct thread *, void *);
 bool	darwin_psem_busy(void);
 int	darwin_fsgetpath(struct thread *, void *);
 int	darwin_getattrlist(struct thread *, void *);
+/* darwin_setattr.c: file flags and setattrlist */
+uint32_t darwin_flags_out(u_long flags);
+int	darwin_chflags(struct thread *, void *);
+int	darwin_fchflags(struct thread *, void *);
+int	darwin_setattrlist(struct thread *, void *);
+int	darwin_fsetattrlist(struct thread *, void *);
+int	darwin_setattrlistat(struct thread *, void *);
 int	darwin_mremap_encrypted(struct thread *, void *);
 int	darwin_statfs64(struct thread *, void *);
 int	darwin_fstatfs64(struct thread *, void *);
