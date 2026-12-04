@@ -630,22 +630,137 @@ darwin_getentropy(struct thread *td, void *argp)
 	return (copyout(buf, (void *)a[0], len));
 }
 
-/* csops(pid, ops, useraddr, usersize): report an unsigned, valid process. */
-#define	D_CS_OPS_STATUS		0
+/*
+ * csops (169) and csops_audittoken (170), as xnu-7195 kern_proc.c
+ * csops_internal for a process without code signing: every process here
+ * has csflags 0 (no CS_VALID; my choice, in NOTES), so the ops answer as
+ * xnu's do for such a process. pid 0 is the caller; ops other than the
+ * read-only ones need the caller itself or root (EPERM); a pid that
+ * doesn't exist is ESRCH. csops_audittoken also checks the token against
+ * the process: val[5] the pid, val[7] the pid version, which mach.ko's
+ * tokens always give as 0 (FreeBSD has no p_idversion).
+ *
+ * My choices where xnu would act on the signature: CS_OPS_MARKKILL doesn't
+ * SIGKILL (xnu kills a process that isn't CS_VALID; "unsigned" here is a
+ * stand-in, not a broken signature); CS_OPS_CDHASH is EINVAL (no code
+ * directory); CS_OPS_PIDOFFSET is 0.
+ */
+#define	D_CS_OPS_STATUS			0
+#define	D_CS_OPS_MARKINVALID		1
+#define	D_CS_OPS_MARKHARD		2
+#define	D_CS_OPS_MARKKILL		3
+#define	D_CS_OPS_CDHASH			5
+#define	D_CS_OPS_PIDOFFSET		6
+#define	D_CS_OPS_ENTITLEMENTS_BLOB	7
+#define	D_CS_OPS_MARKRESTRICT		8
+#define	D_CS_OPS_SET_STATUS		9
+#define	D_CS_OPS_BLOB			10
+#define	D_CS_OPS_IDENTITY		11
+#define	D_CS_OPS_CLEARINSTALLER		12
+#define	D_CS_OPS_CLEARPLATFORM		13
+#define	D_CS_OPS_TEAMID			14
+#define	D_CS_OPS_CLEAR_LV		15
+
+static int
+darwin_csops_internal(struct thread *td, pid_t pid, int ops, void *uaddr,
+    size_t usize, void *utoken)
+{
+	struct proc *p;
+	uint32_t token[8], flags = 0;
+	off_t off = 0;
+	int forself, error = 0;
+
+	if (pid == 0)
+		pid = td->td_proc->p_pid;
+	forself = pid == td->td_proc->p_pid;
+	switch (ops) {
+	case D_CS_OPS_STATUS:
+	case D_CS_OPS_CDHASH:
+	case D_CS_OPS_PIDOFFSET:
+	case D_CS_OPS_ENTITLEMENTS_BLOB:
+	case D_CS_OPS_IDENTITY:
+	case D_CS_OPS_BLOB:
+	case D_CS_OPS_TEAMID:
+	case D_CS_OPS_CLEAR_LV:
+		break;
+	default:
+		if (!forself && td->td_ucred->cr_uid != 0)
+			return (EPERM);
+	}
+	if ((p = pfind(pid)) == NULL)
+		return (ESRCH);
+	PROC_UNLOCK(p);
+	if (utoken != NULL) {
+		if ((error = copyin(utoken, token, sizeof(token))) != 0)
+			return (error);
+		if (token[5] != (uint32_t)pid || token[7] != 0)
+			return (ESRCH);
+	}
+
+	switch (ops) {
+	case D_CS_OPS_STATUS:
+		if (uaddr != NULL)
+			error = copyout(&flags, uaddr, sizeof(flags));
+		break;
+	case D_CS_OPS_MARKINVALID:	/* not CS_VALID already */
+	case D_CS_OPS_MARKKILL:
+	case D_CS_OPS_MARKRESTRICT:
+	case D_CS_OPS_CLEARINSTALLER:
+		break;
+	case D_CS_OPS_MARKHARD:		/* not CS_VALID */
+		error = EINVAL;
+		break;
+	case D_CS_OPS_PIDOFFSET:
+		error = copyout(&off, uaddr, sizeof(off));
+		break;
+	case D_CS_OPS_CDHASH:
+		error = EINVAL;
+		break;
+	case D_CS_OPS_SET_STATUS:
+		if (usize < sizeof(flags))
+			error = ERANGE;
+		else if ((error = copyin(uaddr, &flags, sizeof(flags))) == 0)
+			error = EINVAL;	/* not CS_VALID */
+		break;
+	case D_CS_OPS_IDENTITY:
+	case D_CS_OPS_TEAMID:
+		/* the size check comes before the CS_VALID one */
+		error = usize < 8 ? ERANGE : EINVAL;
+		break;
+	case D_CS_OPS_ENTITLEMENTS_BLOB:
+	case D_CS_OPS_BLOB:		/* neither CS_VALID nor CS_DEBUGGED */
+		error = EINVAL;
+		break;
+	case D_CS_OPS_CLEARPLATFORM:	/* a release kernel's answer */
+		error = ENOTSUP;
+		break;
+	case D_CS_OPS_CLEAR_LV:		/* no entitlement to it */
+		error = EPERM;
+		break;
+	default:
+		error = EINVAL;
+	}
+	return (error);
+}
+
 int
 darwin_csops(struct thread *td, void *argp)
 {
 	register_t *a = argp;
-	uint32_t flags = 0;
 
-	switch ((int)a[1]) {
-	case D_CS_OPS_STATUS:
-		if ((size_t)a[3] < sizeof(flags))
-			return (ERANGE);
-		return (copyout(&flags, (void *)a[2], sizeof(flags)));
-	default:
+	return (darwin_csops_internal(td, (pid_t)a[0], (int)a[1],
+	    (void *)a[2], (size_t)a[3], NULL));
+}
+
+int
+darwin_csops_audittoken(struct thread *td, void *argp)
+{
+	register_t *a = argp;
+
+	if ((void *)a[4] == NULL)
 		return (EINVAL);
-	}
+	return (darwin_csops_internal(td, (pid_t)a[0], (int)a[1],
+	    (void *)a[2], (size_t)a[3], (void *)a[4]));
 }
 
 /*

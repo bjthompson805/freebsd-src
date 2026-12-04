@@ -70,6 +70,7 @@ int	darwin_setrlimit(struct thread *, void *);
 int	darwin_getentropy(struct thread *, void *);
 int	darwin_pipe(struct thread *, void *);
 int	darwin_csops(struct thread *, void *);
+int	darwin_csops_audittoken(struct thread *, void *);
 int	darwin_csrctl(struct thread *, void *);
 int	darwin_gethostuuid(struct thread *, void *);
 int	darwin_shm_open(struct thread *, void *);

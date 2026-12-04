@@ -662,6 +662,7 @@ darwin_sysvec_init(void)
 	darwin_sysent_set(500, darwin_getentropy, 2, "getentropy");
 	darwin_sysent_set(42, darwin_pipe, 0, "pipe");
 	darwin_sysent_set(169, darwin_csops, 4, "csops");
+	darwin_sysent_set(170, darwin_csops_audittoken, 5, "csops_audittoken");
 	darwin_sysent_set(483, darwin_csrctl, 3, "csrctl");
 	darwin_sysent_set(142, darwin_gethostuuid, 2, "gethostuuid");
 	darwin_sysent_set(266, darwin_shm_open, 3, "shm_open");
