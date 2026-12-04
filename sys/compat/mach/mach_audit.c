@@ -27,6 +27,10 @@
  *    masks), A_GETPINFO(_ADDR), A_SETPMASK (root), A_GETSFLAGS and
  *    A_SETSFLAGS (one's own); A_GETCOND reports FreeBSD's audit trail.
  *
+ * A Darwin process started from FreeBSD (in the default session) joins the
+ * session launchd made when it execs (mach_audit_session_join_initial;
+ * the user's choice).
+ *
  * Differences (my choices): a session's life counts processes (fork and
  * exit hooks) and port senders, not credential references, so a session
  * whose last process exits ends even if, say, an open file still holds a
@@ -125,6 +129,17 @@ struct au_sentry {
 
 #define	AU_HASH_SIZE	97		/* xnu's HASH_TABLE_SIZE */
 static LIST_HEAD(, au_sentry) au_buckets[AU_HASH_SIZE];
+
+/*
+ * The session launchd made (AU_SESSION_FLAG_IS_INITIAL, bsm/audit_session.h),
+ * the latest one; no reference of its own, cleared when it goes. Under
+ * au_lock.
+ */
+#define	D_AU_SESSION_FLAG_IS_INITIAL	0x0001
+static struct au_sentry *au_initial;
+
+static void	au_set_cred(struct proc *p, const struct au_sentry *se,
+		    const struct au_mask *mask);
 static struct rwlock au_lock;		/* the table */
 static struct sx au_port_lock;		/* making a session's port */
 static uint32_t au_next_asid = ASSIGNED_ASID_MIN;
@@ -201,6 +216,8 @@ au_unref(struct au_sentry *se)
 		return;
 	}
 	LIST_REMOVE(se, se_link);
+	if (au_initial == se)
+		au_initial = NULL;
 	port = se->se_port;
 	se->se_port = IP_NULL;
 	rw_wunlock(&au_lock);
@@ -347,6 +364,8 @@ au_session_new(const struct auditinfo_addr *new, au_asid_t old_asid)
 		found->se_auinfo.ai_auid = new->ai_auid;
 		found->se_auinfo.ai_termid = new->ai_termid;
 		found->se_auinfo.ai_flags = new->ai_flags;
+		if (new->ai_flags & D_AU_SESSION_FLAG_IS_INITIAL)
+			au_initial = found;
 		rw_wunlock(&au_lock);
 		free(se, M_MACH_AU_SESSION);
 		if (asid != old_asid)
@@ -360,8 +379,46 @@ au_session_new(const struct auditinfo_addr *new, au_asid_t old_asid)
 	se->se_refcnt = 2;	/* the caller's, the processes' */
 	se->se_procnt = 1;
 	LIST_INSERT_HEAD(&au_buckets[au_hash(asid)], se, se_link);
+	if (new->ai_flags & D_AU_SESSION_FLAG_IS_INITIAL)
+		au_initial = se;
 	rw_wunlock(&au_lock);
 	return (se);
+}
+
+/*
+ * A process entering a Darwin image while still in the default session
+ * (started from FreeBSD, outside launchd) joins the session launchd made,
+ * if there is one (darwin.ko's exec, after the credentials are settled).
+ * My choice, the user's call: xnu has no such case, every macOS process
+ * descends from launchd's sessions; securityd can't look up the default
+ * session for its clients (A_GETSINFO_ADDR on 0 is EINVAL, as xnu). The
+ * process keeps its own audit masks.
+ */
+int	mach_audit_session_join_initial(struct proc *p);
+
+int
+mach_audit_session_join_initial(struct proc *p)
+{
+	struct au_sentry *se;
+	struct au_mask mask;
+
+	PROC_LOCK(p);
+	if (p->p_ucred->cr_audit.ai_asid != AU_DEFAUDITSID) {
+		PROC_UNLOCK(p);
+		return (0);
+	}
+	mask = p->p_ucred->cr_audit.ai_mask;
+	PROC_UNLOCK(p);
+	rw_rlock(&au_lock);
+	if ((se = au_initial) != NULL)
+		au_ref(se);
+	rw_runlock(&au_lock);
+	if (se == NULL)
+		return (0);
+	au_set_cred(p, se, &mask);
+	au_inc_procount(se);
+	au_unref(se);
+	return (0);
 }
 
 /* p's credential now names session se, with the audit masks mask. */

@@ -323,6 +323,12 @@ darwin_exec_setregs(struct thread *td, struct image_params *imgp,
 		tf->tf_x[3] = (uintptr_t)((uintptr_t *)imgp->envv +
 		    imgp->args->envc + 1);
 	}
+	/*
+	 * Still in the default audit session (started from FreeBSD): join
+	 * launchd's (mach_audit.c). Here, not in sv_onexec, because exec is
+	 * done with the old credential by now.
+	 */
+	(void)mach_audit_session_join_initial(td->td_proc);
 }
 
 /* Entering a Darwin image: absolute paths look in the Darwin root first. */
