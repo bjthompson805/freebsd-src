@@ -17,6 +17,15 @@
  * - TIOCPTYGRANT/TIOCPTYGNAME/TIOCPTYUNLK (grantpt/ptsname/unlockpt) are
  *   Darwin's own; see below.
  *
+ * - DRM: a command of group 'd' on a DRM device (a file whose devfs node is
+ *   under drm/, the render and card nodes) goes to FreeBSD's ioctl as it
+ *   is, for our Metal driver on agxdrm (the user's choice of pass-through).
+ *   The numbers encode alike on both (the SDK's and FreeBSD's sys/ioccom.h:
+ *   the same direction bits, a 13-bit length, group << 8 | number), and the
+ *   DRM uapi structures have fixed-size members only, laid out alike on
+ *   both arm64 ABIs; the command is the Linux uapi's, which no Darwin
+ *   program sends to anything else.
+ *
  * Every other command is refused with ENOTTY and logged ("not translated"),
  * never passed through: a Darwin number can mean something else here.
  */
@@ -32,6 +41,7 @@
 #include <sys/sysproto.h>
 #include <sys/tty.h>
 #include <sys/ttycom.h>
+#include <sys/vnode.h>
 
 #include <compat/darwin/darwin.h>
 
@@ -136,6 +146,28 @@ darwin_ptsname(struct thread *td, int fd, void *uaddr)
 	return (copyout(name, uaddr, sizeof(name)));
 }
 
+/*
+ * Whether fd is a DRM device: its devfs node is drm/N (the /dev/dri links
+ * point there). LinuxKPI keeps its own file in f_data, so the device comes from
+ * the vnode the open went through.
+ */
+static bool
+darwin_is_drm_fd(struct thread *td, int fd)
+{
+	struct file *fp;
+	struct vnode *vp;
+	bool drm = false;
+
+	if (fget(td, fd, &cap_ioctl_rights, &fp) != 0)
+		return (false);
+	vp = fp->f_vnode;
+	if (fp->f_type == DTYPE_DEV && vp != NULL && vp->v_type == VCHR &&
+	    vp->v_rdev != NULL)
+		drm = strncmp(devtoname(vp->v_rdev), "drm/", 4) == 0;
+	fdrop(fp, td);
+	return (drm);
+}
+
 /* ioctl(fd, request, arg) */
 int
 darwin_ioctl(struct thread *td, void *argp)
@@ -204,6 +236,13 @@ darwin_ioctl(struct thread *td, void *argp)
 			ia.data = uaddr;
 			return (sys_ioctl(td, &ia));
 		}
+	}
+
+	if (IOCGROUP(com) == 'd' && darwin_is_drm_fd(td, fd)) {
+		ia.fd = fd;
+		ia.com = com;
+		ia.data = uaddr;
+		return (sys_ioctl(td, &ia));
 	}
 
 	if (darwin_debug || ppsratecheck(&last, &count, 20))
