@@ -357,9 +357,14 @@ wq_set_frame(struct darwin_wqthread *wt, struct trapframe *tf, bool die)
 	self = wt->stackaddr + PAGE_SIZE + PTH_DEFAULT_STACKSIZE +
 	    PTHREAD_T_OFFSET;
 	top = self & ~(uint64_t)(C_WORKQ_STK_ALIGN - 1);
-	flags = wt->upcall_flags | WQ_FLAG_THREAD_NEWSPI;
-	if (wt->qos != THREAD_QOS_UNSPECIFIED)
-		flags |= wt->qos | WQ_FLAG_THREAD_PRIO_QOS;
+	/*
+	 * xnu workq_setup_and_run: qos | PRIO_QOS always (no worker here is
+	 * outside QoS), even for QOS_UNSPECIFIED, as for a new worker that dies
+	 * idle before any request: _pthread_wqthread decodes the priority kind
+	 * before it looks for the exit marker and traps if there is none.
+	 */
+	flags = wt->upcall_flags | WQ_FLAG_THREAD_NEWSPI | wt->qos |
+	    WQ_FLAG_THREAD_PRIO_QOS;
 	if (wt->first_use) {
 		if (wt->td->td_pcb->pcb_tpidrro_el0 != 0)
 			flags |= WQ_FLAG_THREAD_TSD_BASE_SET;
