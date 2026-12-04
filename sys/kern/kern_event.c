@@ -2158,6 +2158,31 @@ kqueue_task(void *arg, int pending)
 }
 
 /*
+ * A oneshot knote's event for a Darwin process (compat/darwin), as xnu's
+ * knote processing makes it: from the filter's f_process, here f_touch
+ * (EVENT_PROCESS), for every knote -- EVFILT_MACHPORT receives the message
+ * into the event there, and libdispatch's one-shot Mach reply knotes trap
+ * on an event without one. FreeBSD copies a oneshot knote's kevent as it
+ * is, which FreeBSD's own processes keep. The knote is in flux and the kq
+ * unlocked; the knote list is locked around the call as for any other
+ * event.
+ */
+static void
+kqueue_scan_oneshot_event(struct knote *kn, struct kevent *kevp)
+{
+	struct knlist *knl;
+
+	if (SV_CURPROC_ABI() != SV_ABI_DARWIN || kn->kn_fop->f_isfd ||
+	    kn->kn_fop->f_touch == NULL) {
+		*kevp = kn->kn_kevent;
+		return;
+	}
+	knl = kn_list_lock(kn);
+	kn->kn_fop->f_touch(kn, kevp, EVENT_PROCESS);
+	kn_list_unlock(knl);
+}
+
+/*
  * Scan, update kn_data (if not ONESHOT), and copyout triggered events.
  * We treat KN_MARKER knotes as if they are in flux.
  */
@@ -2303,7 +2328,12 @@ retry:
 			kn->kn_status &= ~(KN_QUEUED | KN_ACTIVE);
 			kn->kn_status |= KN_DEFERDELETE | KN_DISABLED;
 			kq->kq_count--;
-			*kevp = kn->kn_kevent;
+			kn_enter_flux(kn);
+			KQ_UNLOCK(kq);
+			kqueue_scan_oneshot_event(kn, kevp);
+			KQ_LOCK(kq);
+			kn_leave_flux(kn);
+			influx = 1;
 		} else if ((kn->kn_flags & EV_ONESHOT) == EV_ONESHOT) {
 			kn->kn_status &= ~KN_QUEUED;
 			kn_enter_flux(kn);
@@ -2311,9 +2341,10 @@ retry:
 			KQ_UNLOCK(kq);
 			/*
 			 * We don't need to lock the list since we've
-			 * marked the knote as being in flux.
+			 * marked the knote as being in flux (a Darwin
+			 * process's f_touch locks it).
 			 */
-			*kevp = kn->kn_kevent;
+			kqueue_scan_oneshot_event(kn, kevp);
 			knote_drop(kn, td);
 			KQ_LOCK(kq);
 			kn = NULL;

@@ -371,6 +371,53 @@ darwin_gettid(struct thread *td __unused, void *argp __unused)
 #define	D_MAP_JIT		0x0800
 #define	D_MAP_ANON		0x1000
 
+/*
+ * A hint without MAP_FIXED, as xnu takes it (bsd/kern/kern_mman.c mmap:
+ * VM_FLAGS_ANYWHERE from the hint rounded to a page, vm_map_enter's search
+ * starting there; an anonymous mapping with no room above the hint is
+ * retried from the bottom of the map). FreeBSD's kern_mmap instead moves a
+ * hint between the text and the end of the largest possible heap past that
+ * heap, a rule xnu keeps under #ifdef notyet: WoW's loader unmaps its own
+ * __TEXT and maps it again with that address as the hint, and traps when it
+ * gets another. So: the first free range at or above the hint, mapped
+ * MAP_FIXED | MAP_EXCL (another thread may take it in between: then the
+ * search is made again).
+ */
+static int
+darwin_mmap_hinted(struct thread *td, struct mmap_req *mr)
+{
+	vm_map_t map = &td->td_proc->p_vmspace->vm_map;
+	const vm_offset_t pageoff = mr->mr_pos & PAGE_MASK;
+	const vm_size_t size = round_page(mr->mr_len + pageoff);
+	vm_offset_t start, addr;
+	bool bottom = false;
+	int error;
+
+	if (mr->mr_len == 0 || size < mr->mr_len)
+		return (kern_mmap(td, mr));
+	start = MAX(round_page(mr->mr_hint), vm_map_min(map));
+	for (int tries = 0; tries < 8; tries++) {
+		vm_map_lock_read(map);
+		addr = vm_map_findspace(map, start, size);
+		vm_map_unlock_read(map);
+		if (addr < start || addr + size > vm_map_max(map) ||
+		    addr + size < addr) {
+			if (bottom || (mr->mr_flags & MAP_ANON) == 0)
+				return (ENOMEM);
+			start = vm_map_min(map);
+			bottom = true;
+			continue;
+		}
+		struct mmap_req fixed = *mr;
+		fixed.mr_hint = addr + pageoff;
+		fixed.mr_flags |= MAP_FIXED | MAP_EXCL;
+		error = kern_mmap(td, &fixed);
+		if (error != ENOMEM)
+			return (error);
+	}
+	return (ENOMEM);
+}
+
 /* mmap(addr, len, prot, flags, fd, pos) */
 int
 darwin_mmap(struct thread *td, void *argp)
@@ -389,14 +436,17 @@ darwin_mmap(struct thread *td, void *argp)
 	 * MAP_JIT: RWX is allowed for Darwin processes (no MAP_WXORX). The
 	 * rest (NOCACHE, NORESERVE, RESILIENT_*, NOEXTEND) are hints.
 	 */
-	return (kern_mmap(td, &(struct mmap_req){
+	struct mmap_req mr = {
 		.mr_hint = (vm_offset_t)a[0],
 		.mr_len = (vm_size_t)a[1],
 		.mr_prot = (int)a[2] & (PROT_READ | PROT_WRITE | PROT_EXEC),
 		.mr_flags = flags,
 		.mr_fd = fd,
 		.mr_pos = (off_t)a[5],
-	}));
+	};
+	if (mr.mr_hint != 0 && (flags & MAP_FIXED) == 0)
+		return (darwin_mmap_hinted(td, &mr));
+	return (kern_mmap(td, &mr));
 }
 
 #define	D_MADV_ZERO_WIRED_PAGES	6

@@ -316,9 +316,10 @@ dk_copyout(void *arg, struct kevent *kevp, int count)
 		struct kevent *k = &kevp[i];
 
 		DARWIN_DPRINTF("kevent out: ident %#jx filter %d flags %#x "
-		    "fflags %#x data %jd udata %p\n", (uintmax_t)k->ident,
-		    k->filter, k->flags, k->fflags, (intmax_t)k->data,
-		    k->udata);
+		    "fflags %#x data %jd udata %p ext %#jx %#jx\n",
+		    (uintmax_t)k->ident, k->filter, k->flags, k->fflags,
+		    (intmax_t)k->data, k->udata, (uintmax_t)k->ext[0],
+		    (uintmax_t)k->ext[1]);
 		/* ERROR_EVENTS: a successful change's receipt isn't output */
 		if (da->receipts && (k->flags & EV_ERROR) && k->data == 0)
 			continue;
