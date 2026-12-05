@@ -1112,7 +1112,18 @@ filt_userattach(struct knote *kn)
 	 * EVFILT_USER knotes are not attached to anything in the kernel.
 	 */
 	kn->kn_hook = NULL;
-	if (kn->kn_fflags & NOTE_TRIGGER)
+	/*
+	 * kqueue_register() has already moved the registration's fflags to
+	 * kn_sfflags and cleared kn_fflags, so a NOTE_TRIGGER given with the
+	 * EV_ADD isn't seen here. xnu's filt_userattach reads kn_sfflags
+	 * and fires at once; Darwin programs depend on that (msquic wakes
+	 * its worker with EV_ADD | EV_ONESHOT | NOTE_TRIGGER). Native
+	 * processes keep FreeBSD's behaviour.
+	 */
+	if (SV_CURPROC_ABI() == SV_ABI_DARWIN &&
+	    (kn->kn_sfflags & NOTE_TRIGGER) != 0)
+		kn->kn_hookid = 1;
+	else if (kn->kn_fflags & NOTE_TRIGGER)
 		kn->kn_hookid = 1;
 	else
 		kn->kn_hookid = 0;
