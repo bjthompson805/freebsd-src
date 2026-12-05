@@ -3302,6 +3302,21 @@ apple_agx_submit_render_deps(device_t dev, u_int context,
 		n += agx_render_reap(r, finished + n);
 		if (r->in_flight == 0)
 			break;
+		/*
+		 * Other clients go on submitting and retiring renders while
+		 * this one sleeps, and each reap here appends up to
+		 * AGX_RENDER_SLOTS of them: hand back what was collected
+		 * before sleeping, or finished[] overflows the stack (a panic
+		 * calling a garbage completion while browsing in Nautilus,
+		 * 2026-12-04). The loop condition is checked again after.
+		 */
+		if (n != 0) {
+			mtx_unlock(&sc->mtx);
+			agx_render_complete(finished, n);
+			n = 0;
+			mtx_lock(&sc->mtx);
+			continue;
+		}
 		mtx_sleep(&r->in_flight, &sc->mtx, 0, "agxtask", hz / 100 + 1);
 	}
 	if (!r->installed || r->failed || !root->live) {
