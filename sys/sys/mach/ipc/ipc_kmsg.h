@@ -313,6 +313,10 @@ MACRO_END
 extern void ipc_kmsg_destroy(
 	ipc_kmsg_t	kmsg);
 
+/* Release a kernel message's rights and memory, without freeing it */
+extern void ipc_kmsg_clean(
+	ipc_kmsg_t	kmsg);
+
 /* Allocate a kernel message */
 extern ipc_kmsg_t ipc_kmsg_alloc(
 	mach_msg_size_t size);

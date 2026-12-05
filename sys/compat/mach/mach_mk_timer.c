@@ -115,8 +115,18 @@ mk_timer_send(ipc_port_t port)
 	/* no Mach thread here: never block, no importance */
 	mr = ipc_mqueue_send(kmsg, MACH_SEND_TIMEOUT | MACH_SEND_NOIMPORTANCE,
 	    0);
-	if (mr != MACH_MSG_SUCCESS)
-		ipc_kmsg_destroy(kmsg);
+	if (mr != MACH_MSG_SUCCESS) {
+		/*
+		 * Dropped (queue full). Not ipc_kmsg_destroy(): its delayed
+		 * queue would give this taskqueue thread a Mach shuttle, and
+		 * mach.ko then refuses to unload. Freed directly, which is
+		 * safe: the message carries only the remote send right, and
+		 * the timer still holds one, so releasing it sends no
+		 * notification and destroys no further messages.
+		 */
+		ipc_kmsg_clean(kmsg);
+		ipc_kmsg_free(kmsg);
+	}
 }
 
 static void
