@@ -207,6 +207,9 @@ typedef struct host_priority_info	*host_priority_info_t;
 #define	HOST_LOAD_INFO		1	/* System loading stats */
 #define HOST_VM_INFO		2	/* Virtual memory stats */
 #define HOST_CPU_LOAD_INFO	3	/* CPU load stats */
+/* host_statistics64(), Apple's (SDK mach/host_info.h) */
+#define	HOST_VM_INFO64		4	/* 64-bit virtual memory stats */
+#define	HOST_EXTMOD_INFO64	5	/* External modification stats */
 
 struct host_load_info {
 	integer_t	avenrun[3];	/* scaled by LOAD_SCALE */
@@ -225,6 +228,16 @@ typedef struct host_load_info	*host_load_info_t;
 #define	HOST_VM_INFO_REV0_COUNT	((mach_msg_type_number_t) 12)	/* to hits */
 #define	HOST_VM_INFO_REV1_COUNT	((mach_msg_type_number_t) 14)	/* + purge */
 #define	HOST_VM_INFO_REV2_COUNT	HOST_VM_INFO_COUNT		/* + spec. */
+
+/* in <mach/vm_statistics.h>; Apple's revisions (SDK mach/host_info.h) */
+#define	HOST_VM_INFO64_COUNT ((mach_msg_type_number_t) \
+		(sizeof(vm_statistics64_data_t)/sizeof(integer_t)))
+#define	HOST_VM_INFO64_REV1_COUNT	HOST_VM_INFO64_COUNT
+/* rev1 added the compression and swapper fields (14 ints) */
+#define	HOST_VM_INFO64_REV0_COUNT ((mach_msg_type_number_t) \
+		(HOST_VM_INFO64_REV1_COUNT - 14))
+#define	HOST_EXTMOD_INFO64_COUNT ((mach_msg_type_number_t) \
+		(sizeof(vm_extmod_statistics_data_t)/sizeof(integer_t)))
 
 struct host_cpu_load_info {		/* number of ticks while running... */
 	unsigned long	cpu_ticks[CPU_STATE_MAX]; /* ... in the given mode */

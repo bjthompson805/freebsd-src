@@ -378,6 +378,22 @@ host_statistics(
 	return (KERN_SUCCESS);
 }
 
+/*
+ * host_statistics64, as xnu osfmk/kern/host.c (vm_stats for HOST_VM_INFO64;
+ * other flavors go to host_statistics). Fields FreeBSD has no counterpart
+ * for are 0, my choice: lookups/hits (no Mach object cache), purgeable and
+ * purges, speculative, the compressor's (FreeBSD has no compressed pager),
+ * throttled, and the file-backed/anonymous split. The laundry queue (dirty
+ * inactive pages) counts as inactive, where xnu keeps dirty pages too;
+ * swapins/swapouts are the swap pager's page-ins and page-outs. The
+ * HOST_EXTMOD_INFO64 counters are not kept: all 0.
+ */
+/* the SDK's values, printed by a Darwin program */
+CTASSERT(sizeof(struct vm_statistics64) == 152);
+CTASSERT(HOST_VM_INFO64_REV1_COUNT == 38);
+CTASSERT(HOST_VM_INFO64_REV0_COUNT == 24);
+CTASSERT(HOST_EXTMOD_INFO64_COUNT == 12);
+
 int
 host_statistics64(
 	host_t host_priv,
@@ -385,7 +401,57 @@ host_statistics64(
 	host_info64_t host_info64_out,
 	mach_msg_type_number_t *host_info64_outCnt
 )
-UNSUPPORTED;
+{
+	if (host_priv == HOST_NULL)
+		return (KERN_INVALID_HOST);
+	if (host_info64_out == NULL || host_info64_outCnt == NULL)
+		return (KERN_INVALID_ARGUMENT);
+
+	switch (flavor) {
+	case HOST_VM_INFO64: {
+		vm_statistics64_t vs = (vm_statistics64_t)host_info64_out;
+		mach_msg_type_number_t cnt = *host_info64_outCnt;
+
+		if (cnt < HOST_VM_INFO64_REV0_COUNT)
+			return (KERN_FAILURE);
+		memset(vs, 0, cnt >= HOST_VM_INFO64_REV1_COUNT ?
+		    sizeof(*vs) : HOST_VM_INFO64_REV0_COUNT * sizeof(integer_t));
+		vs->free_count = vm_free_count();
+		vs->active_count = vm_active_count();
+		vs->inactive_count = vm_inactive_count() + vm_laundry_count();
+		vs->wire_count = vm_wire_count();
+		vs->zero_fill_count = VM_CNT_FETCH(v_zfod);
+		vs->reactivations = VM_CNT_FETCH(v_reactivated);
+		vs->pageins = VM_CNT_FETCH(v_vnodepgsin) +
+		    VM_CNT_FETCH(v_swappgsin);
+		vs->pageouts = VM_CNT_FETCH(v_vnodepgsout) +
+		    VM_CNT_FETCH(v_swappgsout);
+		vs->faults = VM_CNT_FETCH(v_vm_faults);
+		vs->cow_faults = VM_CNT_FETCH(v_cow_faults);
+		*host_info64_outCnt = HOST_VM_INFO64_REV0_COUNT;
+
+		if (cnt < HOST_VM_INFO64_REV1_COUNT)
+			break;
+		vs->swapins = VM_CNT_FETCH(v_swappgsin);
+		vs->swapouts = VM_CNT_FETCH(v_swappgsout);
+		*host_info64_outCnt = HOST_VM_INFO64_REV1_COUNT;
+		break;
+	}
+
+	case HOST_EXTMOD_INFO64:
+		if (*host_info64_outCnt < HOST_EXTMOD_INFO64_COUNT)
+			return (KERN_FAILURE);
+		memset(host_info64_out, 0, sizeof(vm_extmod_statistics_data_t));
+		*host_info64_outCnt = HOST_EXTMOD_INFO64_COUNT;
+		break;
+
+	default:
+		return (host_statistics(host_priv, flavor,
+		    (host_info_t)host_info64_out, host_info64_outCnt));
+	}
+
+	return (KERN_SUCCESS);
+}
 
 int
 host_virtual_physical_table_info(
